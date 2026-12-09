@@ -16,6 +16,7 @@ const fluxOS = require('./fluxOsService');
 const enterpriseCrypto = require('./enterpriseCrypto');
 const marketplaceService = require('./marketplaceService');
 const enterpriseDiscoveryCache = require('./utils/enterpriseDiscoveryCache');
+const { componentsToBackUp } = require('./utils/componentsNotBackedUp');
 const backupProfiles = require('./utils/backupProfiles');
 const discordNotifier = require('./discordNotifier');
 const dailyBackupReport = require('./utils/dailyBackupReport');
@@ -1188,7 +1189,7 @@ ON DUPLICATE KEY UPDATE
 async function upsertAutomaticBackupApp(database, app, isMarketplace) {
   return database.execute(AUTOMATIC_BACKUP_UPSERT_SQL, [
     app.appName,
-    JSON.stringify(app.componentNames),
+    JSON.stringify(componentsToBackUp(app)),
     isMarketplace,
     Date.now(),
   ]);
@@ -1212,7 +1213,7 @@ async function syncSyncthingApps() {
       existingApps.map((app) => [normalizeAppName(app.appname), app]),
     );
     const cacheRows = await dbCli.execute(`
-      SELECT appname, spec_hash, has_syncthing, components, repotags
+      SELECT appname, spec_hash, has_syncthing, components, repotags, container_data
       FROM enterprise_app_discovery
     `);
     const cacheByName = enterpriseDiscoveryCache.normalizeCacheRows(cacheRows);
@@ -1241,13 +1242,14 @@ async function syncSyncthingApps() {
       try {
         await dbCli.execute(`
           INSERT INTO enterprise_app_discovery (
-            appname, spec_hash, has_syncthing, components, repotags, checked_at
-          ) VALUES (?, ?, ?, ?, ?, ?)
+            appname, spec_hash, has_syncthing, components, repotags, container_data, checked_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)
           ON DUPLICATE KEY UPDATE
             spec_hash = VALUES(spec_hash),
             has_syncthing = VALUES(has_syncthing),
             components = VALUES(components),
             repotags = VALUES(repotags),
+            container_data = VALUES(container_data),
             checked_at = VALUES(checked_at)
         `, [
           update.appname,
@@ -1255,6 +1257,7 @@ async function syncSyncthingApps() {
           Number(update.hasSyncthing),
           JSON.stringify(update.componentNames),
           JSON.stringify(update.repotags),
+          JSON.stringify(update.containerData),
           Date.now(),
         ]);
       } catch (error) {
@@ -1349,6 +1352,30 @@ async function syncSyncthingApps() {
       }
     }
 
+    // An existing app's components follow its spec and the rules on what is
+    // backed up, as a new app's do.
+    let refreshedComponents = 0;
+    let componentRefreshFailures = 0;
+    for (let i = 0; i < syncthingApps.length; i += 1) {
+      const app = syncthingApps[i];
+      const existingApp = existingAppsByName.get(normalizeAppName(app.appName));
+      const components = componentsToBackUp(app);
+      if (existingApp && JSON.stringify(components)
+        !== JSON.stringify(enterpriseDiscoveryCache.parseJsonArray(existingApp.components))) {
+        try {
+          await dbCli.execute(
+            'UPDATE automatic_backups SET components = ? WHERE appname = ?',
+            [JSON.stringify(components), existingApp.appname],
+          );
+          refreshedComponents += 1;
+          log.info(`Automatic backups of ${app.appName} now take components ${JSON.stringify(components)}`);
+        } catch (error) {
+          componentRefreshFailures += 1;
+          log.error(`Failed to refresh the components of ${app.appName}; continuing: ${getErrorMessage(error)}`);
+        }
+      }
+    }
+
     // Check for expired apps (in DB but not in current syncthing list)
     const currentAppNames = new Set(
       syncthingApps.map((app) => normalizeAppName(app.appName)),
@@ -1382,6 +1409,7 @@ async function syncSyncthingApps() {
     const syncSummary = [
       `Added ${addedApps} new apps, ${insertFailures} inserts failed`,
       `classified ${classifiedExistingApps} existing apps (${classificationFailures} failed)`,
+      `refreshed components of ${refreshedComponents} apps (${componentRefreshFailures} failed)`,
       `marked ${expiredApps.length - expirationUpdateFailures} as expired`,
       `(${expirationUpdateFailures} expiration updates failed)`,
       `cache failures=${cacheUpdateFailures}`,
@@ -1394,6 +1422,8 @@ async function syncSyncthingApps() {
       insertFailures,
       classifiedExistingApps,
       classificationFailures,
+      refreshedComponents,
+      componentRefreshFailures,
       expiredApps: expiredApps.length - expirationUpdateFailures,
       expirationUpdateFailures,
       cacheUpdateFailures,

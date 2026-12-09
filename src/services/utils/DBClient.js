@@ -488,10 +488,22 @@ class DBClient {
       has_syncthing tinyint NOT NULL DEFAULT '0',
       components JSON,
       repotags JSON,
+      container_data JSON DEFAULT NULL,
       checked_at bigint unsigned NOT NULL,
       PRIMARY KEY (\`appname\`),
       KEY \`spec_hash_idx\` (\`spec_hash\`)
     )ENGINE=InnoDB;`);
+    const discoveryColumnRows = await this.query(`
+      SELECT COLUMN_NAME
+      FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = '${this.InitDB}'
+      AND TABLE_NAME = 'enterprise_app_discovery'
+      AND COLUMN_NAME = 'container_data'
+    `);
+    if (discoveryColumnRows.length === 0) {
+      log.info('Adding enterprise discovery column: container_data');
+      await this.query('ALTER TABLE enterprise_app_discovery ADD COLUMN container_data JSON DEFAULT NULL AFTER repotags');
+    }
 
     await this.query(`CREATE TABLE IF NOT EXISTS backup_activity_events (
       event_key varchar(191) NOT NULL,
