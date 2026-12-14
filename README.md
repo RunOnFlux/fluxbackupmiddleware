@@ -6,6 +6,8 @@ Stores Flux Dapp images to FluxDrive
 
 Requires node version 16.0 and above, mysql 8.0 and above
 
+Installing the development dependencies requires a Node.js release supported by ESLint 10 (20.19+ on Node 20, 22.13+ on Node 22, or Node 24 and later).
+
 ## Installation
 
 Install npm dependencies with command:

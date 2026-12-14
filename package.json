@@ -60,9 +60,17 @@
     "qs": "^6.16.1"
   },
   "devDependencies": {
-    "@babel/eslint-parser": "^7.22.15",
-    "eslint": "^8.14.0",
+    "@eslint/eslintrc": "^3.3.7",
+    "eslint": "^10.17.0",
     "eslint-config-airbnb-base": "^15.0.0",
-    "eslint-plugin-import": "^2.25.4"
+    "eslint-plugin-import": "^2.32.0"
+  },
+  "overrides": {
+    "eslint-config-airbnb-base": {
+      "eslint": "$eslint"
+    },
+    "eslint-plugin-import": {
+      "eslint": "$eslint"
+    }
   }
 }
