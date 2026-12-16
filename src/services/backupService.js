@@ -1554,6 +1554,10 @@ async function registerBackupTask(req, res, taskObj = null) {
     if (!taskObj) consumeRegistration(owner);
     // validate app and component name
     if (!appname || !component) {
+      if (!taskObj) {
+        const missing = [!appname && 'appname', !component && 'component'].filter(Boolean).join(',');
+        log.warn(`registerbackupfile rejected, empty ${missing}: origin=${req.headers.origin || '-'} referer=${req.headers.referer || '-'} user-agent=${req.headers['user-agent'] || '-'} body-keys=${Object.keys(req.body || {}).join(',') || '-'}`);
+      }
       throw new Error('Invalid app or component name.');
     }
     if (!await fluxOS.verifyAppOwner(owner, appname)) {
