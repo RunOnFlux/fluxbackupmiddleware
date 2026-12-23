@@ -271,6 +271,15 @@ function getRepotagsFromSpec(spec) {
   return spec.compose.map((component) => component?.repotag || '');
 }
 
+function getContainerDataFromSpec(spec) {
+  if (!spec) return [];
+  if (Array.isArray(spec.compose) && spec.compose.length > 0) {
+    return spec.compose.map((component) => component?.containerData || '');
+  }
+  if (spec.containerData !== undefined) return [spec.containerData || ''];
+  return [];
+}
+
 function hasSyncthingInSpec(spec) {
   if (!spec) return false;
 
@@ -313,6 +322,7 @@ function buildSyncthingAppEntry(spec) {
     appName: spec.name,
     componentNames: syncthingInfo.componentNames,
     repotags: getRepotagsFromSpec(spec),
+    containerData: getContainerDataFromSpec(spec),
   };
 }
 
@@ -322,6 +332,7 @@ module.exports = {
   isSyncthingContainerData,
   getComponentNamesFromSpec,
   getRepotagsFromSpec,
+  getContainerDataFromSpec,
   hasSyncthingInSpec,
   getSyncthingAppInfo,
   buildSyncthingAppEntry,

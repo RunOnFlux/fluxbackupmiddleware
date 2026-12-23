@@ -179,11 +179,90 @@ async function testManualSyncOverlapProtection() {
   assert.strictEqual(runAfterFailure.started, true);
 }
 
+const WORDPRESS = {
+  appName: 'wordpress1794104881549',
+  componentNames: ['wp', 'mysql', 'operator'],
+  repotags: ['runonflux/wp-nginx:latest', 'mysql:8.3.0', 'runonflux/shared-db:latest'],
+  containerData: ['r:/var/www/html/', '/var/lib/mysql', 's:/app/dumps'],
+};
+
+async function testNewAppTakesTheComponentsItBacksUp() {
+  let capturedParams;
+  const database = {
+    async execute(sql, params) {
+      capturedParams = params;
+      return { affectedRows: 1 };
+    },
+  };
+  await testHooks.upsertAutomaticBackupApp(database, WORDPRESS, 1);
+  assert.strictEqual(capturedParams[1], '["wp","mysql"]');
+}
+
+async function testExistingAppComponentsFollowTheRules() {
+  const originalDiscover = fluxOS.discoverAppsWithSyncthing;
+  const originalGetTemplates = marketplaceService.getMarketplaceTemplates;
+  const originalLogInfo = log.info;
+  const componentUpdates = [];
+  const marketplaceUpdates = [];
+
+  const database = {
+    async execute(sql, params = []) {
+      if (sql.includes('SELECT appname, components')) {
+        return [
+          { appname: WORDPRESS.appName, components: '["wp","mysql","operator"]', is_marketplace: 1 },
+          { appname: 'unchanged', components: '["a"]', is_marketplace: 0 },
+        ];
+      }
+      if (sql.includes('SELECT appname, spec_hash')) return [];
+      if (sql.includes('DELETE FROM enterprise_app_discovery')) return { affectedRows: 0 };
+      if (sql.includes('SET components')) {
+        componentUpdates.push(params);
+        return { affectedRows: 1 };
+      }
+      if (sql.includes('SET is_marketplace')) {
+        marketplaceUpdates.push(params);
+        return { affectedRows: 1 };
+      }
+      throw new Error(`Unexpected SQL: ${sql}`);
+    },
+  };
+
+  try {
+    testHooks.setDatabaseForTests(database);
+    fluxOS.discoverAppsWithSyncthing = async () => ({
+      apps: [
+        WORDPRESS,
+        { appName: 'unchanged', componentNames: ['a'], repotags: ['repo:a'] },
+      ],
+      cacheUpdates: [],
+      currentEnterpriseAppNames: [],
+      unresolvedEnterpriseAppNames: new Set(),
+    });
+    marketplaceService.getMarketplaceTemplates = async () => [{ repotags: WORDPRESS.repotags }];
+    log.info = () => {};
+
+    const result = await backupService.syncSyncthingApps();
+
+    assert.deepStrictEqual(componentUpdates, [['["wp","mysql"]', WORDPRESS.appName]]);
+    assert.strictEqual(result.refreshedComponents, 1);
+    assert.strictEqual(result.componentRefreshFailures, 0);
+    // The whole image list still matches the marketplace template.
+    assert.deepStrictEqual(marketplaceUpdates, []);
+    assert.strictEqual(result.classificationFailures, 0);
+  } finally {
+    testHooks.setDatabaseForTests(null);
+    fluxOS.discoverAppsWithSyncthing = originalDiscover;
+    marketplaceService.getMarketplaceTemplates = originalGetTemplates;
+    log.info = originalLogInfo;
+  }
+}
+
 Promise.all([
   testIdempotentUpsert(),
+  testNewAppTakesTheComponentsItBacksUp(),
   testPerRecordFailureIsolation(),
   testManualSyncOverlapProtection(),
-]).then(() => {
+]).then(() => testExistingAppComponentsFollowTheRules()).then(() => {
   console.log('Syncthing app sync normalization and idempotency tests passed');
 }).catch((error) => {
   console.error(error);

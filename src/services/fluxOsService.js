@@ -900,13 +900,19 @@ async function requestFullBackupOnNode(node, zelidAuth, appname, componentList, 
     maxRedirects: 0,
   });
 
-  if (!backupResponse.data) {
-    throw new Error('No response data from backup task creation');
-  }
-  if (backupResponse.data.status === 'error') {
-    throw new Error(
-      getSafeApiMessage(backupResponse.data) || 'Flux node rejected the backup task',
-    );
+  const { data } = backupResponse;
+  // FluxOS streams progress and refusals with HTTP 200. Its success path ends
+  // with "Finalizing..." and its stream can contain literal backslash-n breaks.
+  const lastLine = typeof data === 'string'
+    ? data.split(/\\n|\r?\n/).map((line) => line.trim()).filter(Boolean).pop()
+    : null;
+  if (lastLine !== 'Finalizing...' && data?.status !== 'success') {
+    const detail = getSafeApiMessage(data) || lastLine?.slice(0, 240);
+    const error = new Error(detail
+      ? `Flux node did not confirm backup completion: ${detail}`
+      : 'Flux node did not confirm backup completion');
+    error.response = { status: backupResponse.status };
+    throw error;
   }
 
   diagnostics.push({
@@ -1541,15 +1547,16 @@ async function createBackupTaskOnNode(node, zelidAuth, appname, componentList, c
               log.warn(`No backup named "${expectedName}" for component ${component}, attempt ${retryCount + 1}`);
             }
           } else {
+            const detail = getSafeApiMessage(backupListResponse.data) || 'Node rejected backup list request';
             lastComponentFailure = {
               check: `Flux backup list (${component})`,
               outcome: 'failed',
               endpoint: backupListUrl,
               node,
               httpStatus: backupListResponse.status,
-              detail: getSafeApiMessage(backupListResponse.data) || 'Node rejected backup list request',
+              detail,
             };
-            log.warn(`Backup list request failed for component ${component}, attempt ${retryCount + 1}. Status: ${backupListResponse.data?.status}, Message: ${backupListResponse.data?.data || 'unknown'}`);
+            log.warn(`Backup list request failed for component ${component}, attempt ${retryCount + 1}. Status: ${backupListResponse.data?.status}, Message: ${detail}`);
           }
         } catch (error) {
           lastComponentFailure = {

@@ -66,6 +66,7 @@ assert.deepStrictEqual(syncthingEntry, {
   appName: 'deployed-app-name',
   componentNames: ['first', 'second'],
   repotags: ['repo/a:1', 'repo/b:2'],
+  containerData: ['s:/data', 'none'],
 });
 
 console.log('Marketplace classification tests passed');

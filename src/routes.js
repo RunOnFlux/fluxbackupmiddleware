@@ -43,7 +43,7 @@ function registerRoutes(app) {
     res.send({ status: 'OK' });
   });
   app.post('/verifylogin', loginLimiter, asyncRoute(idService.verifyLogin));
-  app.post('/registerbackupfile', mutationLimiter, asyncRoute(backupService.registerBackupTask));
+  app.post('/registerbackupfile', mutationLimiter, asyncRoute((req, res) => backupService.registerBackupTask(req, res)));
   app.get('/getbackuplist', asyncRoute(backupService.getBackupList));
   app.get('/getrestorerules', asyncRoute(backupService.getRestoreRules));
   app.get('/getTaskStatus', asyncRoute(backupService.getTaskStatus));
