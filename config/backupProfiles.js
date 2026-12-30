@@ -618,6 +618,54 @@ const MINECRAFT_JAVA_INSTALL = new RegExp([
   '^(neo)?forge-[\\d.]+(-[\\d.]+)?-(shim|installer)\\.jar(\\.log)?$',
 ].join('|'));
 
+/**
+ * The games on the hub's own images keep their install on a local (ml:) mount,
+ * so what makes their full backup large is what the image adds beside the save:
+ * flux/backups, a tar.gz of the save on every start and every few hours, up to
+ * a dozen of them. These profiles take everything else, so that a file nobody
+ * listed here is kept, not lost.
+ *
+ * NEVER_KEPT is what flux/ holds besides those: transfers, scratch folders and
+ * logs, and the requests the panel leaves for the next start (a restore, a new
+ * world), which restored later would be carried out again.
+ */
+const NEVER_KEPT = '\\.flux-|.*\\.part$|.*\\.tmp$|.*\\.sync-conflict-|\\.syncthing\\..*\\.tmp$|~syncthing~.*\\.tmp$';
+const FLUX_SCRATCH = new RegExp(`^(?:(?:backups|uploads|exports|tmp|logs|corrupt|unsaved-worlds|load-pending)$|(?:restore-request(\\.json)?|restore-pending\\.json|restore\\.json|load-pending\\.json|new-world\\.json|update-target\\.json|update-failed\\.json|flux\\.log(\\.1)?|current\\.log|gslt-refused)$|${NEVER_KEPT})`, 'i');
+
+/**
+ * Whether the top of a hub image's data folder holds its flux/ state and one of
+ * the folders the game keeps its data in, with no sync arriving. A volume laid
+ * out otherwise (a community image holding the whole install) takes the full
+ * backup.
+ */
+function hubDataPresent(names) {
+  return (listing, now = Date.now()) => {
+    const all = [...listing, ...(listing.leftOut || [])];
+    const inside = listing.flatMap((item) => (Array.isArray(item.children) ? item.children : []));
+    const arriving = syncArriving([...all, ...inside], now);
+    if (arriving) return { reason: `${arriving.name} is still being synced`, unsettled: true };
+    if (!all.some((item) => item.isDirectory && item.name === 'flux')) return 'no flux folder';
+    return all.some((item) => names.includes(item.name) && Number(item.size) > 0) ? null : `no ${names.join(' or ')}`;
+  };
+}
+
+/**
+ * Everything at the top of appdata but flux/ and `elsewhere` (folders another
+ * entry takes), and everything in flux/ but FLUX_SCRATCH.
+ */
+function hubData(world, elsewhere = []) {
+  const skipped = ['flux', ...elsewhere].join('|');
+  return [
+    { path: 'flux', children: true, excludeChildren: FLUX_SCRATCH },
+    {
+      path: '',
+      children: true,
+      excludeChildren: new RegExp(`^(?:(?:${skipped})$|${NEVER_KEPT})`, 'i'),
+      validate: hubDataPresent(world),
+    },
+  ];
+}
+
 module.exports = [
   {
     // RuneScape: Dragonwilds. The volume is the image's whole DepotDownloader

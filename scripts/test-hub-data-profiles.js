@@ -1,0 +1,62 @@
+const assert = require('assert');
+const backupProfiles = require('../src/services/utils/backupProfiles');
+
+const OLD = '2026-01-01T00:00:00Z';
+const file = (name, size = 10) => ({
+  name, size, isFile: true, isDirectory: false, modifiedAt: OLD,
+});
+const dir = (name, size = 100) => ({
+  name, size, isFile: false, isDirectory: true, modifiedAt: OLD,
+});
+
+// What every hub image keeps in flux/: state to keep, and what must be left out.
+const FLUX = [
+  file('state.json'), dir('backups', 5000), dir('uploads'), file('restore-pending.json'),
+  file('new-world.json'), dir('.flux-restore-x'), file('flux.log'),
+];
+
+// id, the marketplace component, the image, the volume (folder -> entries) and
+// what the archive takes from it, relative to appdata.
+const CASES = [
+];
+
+async function main() {
+  for (let i = 0; i < CASES.length; i += 1) {
+    const {
+      id, component, repotag, volume, sources,
+    } = CASES[i];
+    const appname = `${component}1790000000000`;
+    const byName = backupProfiles.profileForComponent({
+      appname, component, repotag: null, componentCount: 1,
+    });
+    assert.strictEqual(byName?.id, id, `${component} by component`);
+    const byImage = backupProfiles.profileForComponent({
+      appname: 'x1', component: 'server', repotag: `${repotag}:1.0.0`, componentCount: 1,
+    });
+    assert.strictEqual(byImage?.id, id, `${repotag} by image`);
+
+    const plan = async (tree) => backupProfiles.planProfiledArchive(
+      byName,
+      await backupProfiles.collectProfileListings(byName, async (folder) => tree[folder] || null),
+    );
+    const planned = await plan(volume);
+    assert.strictEqual(planned.fits, true, `${id}: ${planned.reason}`);
+    assert.deepStrictEqual(
+      planned.sources.slice(1).map((source) => source.replace(/^appdata\//, '')).sort(),
+      [...sources].sort(),
+      id,
+    );
+    // A volume without the image's flux/ folder is another layout: full backup.
+    const other = { ...volume, '': volume[''].filter((item) => item.name !== 'flux'), flux: null };
+    assert.strictEqual((await plan(other)).fits, false, `${id} without flux/`);
+    // A sync caught half-way is listed again, not archived.
+    const arriving = { ...volume, '': [...volume[''], { ...file('.syncthing.save.tmp'), modifiedAt: new Date().toISOString() }] };
+    assert.strictEqual((await plan(arriving)).unsettled, true, `${id} while syncing`);
+  }
+  console.log(`Hub data profile tests passed (${CASES.length} games)`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
