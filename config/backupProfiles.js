@@ -1525,6 +1525,9 @@ module.exports = [
     // Euro and American Truck Simulator on runonflux/truckersim-server-flux.
     // The game's home folder (server packages, ban list) and flux/settings.json.
     id: 'truckersim-data',
+    // The running server's log arrives on the standby at any moment, and Syncthing
+    // renames it in whole.
+    ignoreChanges: /^server\.log\.txt$/,
     match: { name: '^(eurotrucksimulator2|americantrucksimulator)', repotag: '(^|/)truckersim-server-flux', component: '^(eurotrucksimulator2|americantrucksimulator)' },
     restoreClear: HUB_RESTORE_CLEAR,
     include: hubData(['Euro Truck Simulator 2', 'American Truck Simulator']),

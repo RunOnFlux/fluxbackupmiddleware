@@ -221,7 +221,7 @@ async function main() {
         assert.strictEqual((await plan(inside)).unsettled, true, `${id} while syncing ${path}`);
       }
     }
-    // What was asked of the next start is neither archived nor left to run after a restore.
+    // Nothing asked of the next start after the backup is left to run after a restore.
     const [rule] = byName.restoreClear;
     assert.strictEqual(rule.folder, 'flux', id);
     ['restore-request', 'restore-pending.json', 'new-world.json', 'plugin-ops.json', 'pending.json', 'admins-pending.json']
@@ -240,6 +240,25 @@ async function main() {
   const emptyFlux = { ...kf2.volume, flux: [dir('backups'), file('restore-pending.json')] };
   const listed = await backupProfiles.collectProfileListings(profile, async (folder) => emptyFlux[folder] || null);
   assert.strictEqual(backupProfiles.planProfiledArchive(profile, listed).fits, false, 'nothing to restore into flux/');
+  // An image that takes requests cannot be planned without something to restore
+  // into flux/, or they would never be cleared.
+  CASES.forEach(({ id, component }) => {
+    const found = backupProfiles.profileForComponent({
+      appname: 'x1', component, repotag: null, componentCount: 1,
+    });
+    const flux = found.include.find((entry) => entry.path === 'flux');
+    assert.strictEqual(flux.required, id !== 'unturned-data', `${id} flux/ required`);
+  });
+  // A log that grew while the archive was written does not send it back to the full backup.
+  const logs = { 'truckersim-data': 'server.log.txt' };
+  Object.entries(logs).forEach(([id, name]) => {
+    const { component } = CASES.find((item) => item.id === id);
+    const found = backupProfiles.profileForComponent({
+      appname: 'x1', component, repotag: null, componentCount: 1,
+    });
+    const listing = (size) => ({ '': [{ ...dir('home'), children: [file(name, size)] }] });
+    assert.strictEqual(backupProfiles.sameListings(listing(10), listing(20), found.ignoreChanges), true, `${id} ${name}`);
+  });
   console.log(`Hub data profile tests passed (${CASES.length} games)`);
 }
 

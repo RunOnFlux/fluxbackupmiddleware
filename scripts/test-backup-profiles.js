@@ -1879,6 +1879,7 @@ async function main() {
     // written for another game: each marketplace component and image is checked.
     const withoutProfile = [
       ['factorio', 'factoriotools/factorio:stable'],
+      // These two can keep nothing in flux/, so a restore could not clear a queued request.
       ['theisletheisle', 'runonflux/theisle-server-flux:1.1.2'],
       ['teamfortress2teamfortress2', 'runonflux/tf2-server-flux:1.0.2'],
       ['vintagestoryvintagestory', 'runonflux/vintagestory-server-flux:1.0.3'],
