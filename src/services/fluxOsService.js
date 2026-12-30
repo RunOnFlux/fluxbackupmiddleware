@@ -1249,7 +1249,7 @@ async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, 
     if (deep) {
       before = await backupProfiles.collectDeepSnapshot(plan.sources, list);
       if (!before.complete) return { fits: false, changing: true, reason: before.reason };
-      if (profile.primaryQuiet !== false && Date.now() - before.newest < PRIMARY_QUIET_MS) {
+      if (profile.primaryQuiet !== false && Math.abs(Date.now() - before.newest) < PRIMARY_QUIET_MS) {
         if (attempt >= PROFILE_ARCHIVE_ATTEMPTS) {
           return { fits: false, changing: true, reason: `files were written in the last ${PRIMARY_QUIET_MS / 1000}s, ${attempt} times` };
         }

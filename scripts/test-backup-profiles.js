@@ -512,6 +512,10 @@ async function main() {
     const database = await takeOnPrimary({ ...deepProfile, primaryQuiet: false });
     assert.strictEqual(database.run.status, 'completed', 'a single database does not wait for quiet');
 
+    deepSave.modifiedAt = new Date(Date.now() + 86400 * 1000).toISOString();
+    const future = await takeOnPrimary(deepProfile);
+    assert.strictEqual(future.run.status, 'completed', 'a file dated ahead does not block the profile for good');
+
     const standby = await takeOnPrimary(deepProfile, { options: {} });
     assert.strictEqual(standby.run.status, 'completed');
     assert(!asked.some((dirPath) => dirPath.endsWith('/Players/one')), 'a standby is listed as before');
@@ -567,6 +571,10 @@ async function main() {
     );
     const taken = (id) => canRetryOnPrimary({ c: allProfiles.find((candidate) => candidate.id === id) }, { stage: 'node_selection', taskFailures: [] });
     assert.strictEqual(taken('ark-evolved-world'), true, 'ARK: Survival Evolved is taken on the primary');
+    // Where a secondary exists and failed, a deep-compared profile stays on it.
+    const deepOnly = { c: allProfiles.find((candidate) => candidate.id === 'conan-exiles-world') };
+    assert.strictEqual(canRetryOnPrimary(deepOnly, { stage: 'create_backup', taskFailures: [] }), false);
+    assert.strictEqual(canRetryOnPrimary(deepOnly, { stage: 'node_auth', taskFailures: [] }), false);
     // Taken there with every file compared.
     ['soulmask-world', 'conan-exiles-world', 'scum-world', 'unturned-data', 'foundry-data', 'dst-data'].forEach((id) => assert.strictEqual(taken(id), true, id));
     // Games whose saves a listing cannot see change on a running server.

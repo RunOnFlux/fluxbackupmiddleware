@@ -951,9 +951,6 @@ module.exports = [
     // every start and every few hours (flux/backups, 8.6 MB on a fresh world).
     id: 'soulmask-world',
     primaryDeep: true,
-    // One SQLite database with its WAL, which commits every few seconds: any
-    // instant of the pair is whole, and it would never be quiet for longer.
-    primaryQuiet: false,
     // As in the hub's catalogue.
     match: { name: '^soulmask', repotag: '(^|/)soulmask-server-flux', component: '^soulmask' },
     // The world's WAL and shared-memory files are archived with it, and a

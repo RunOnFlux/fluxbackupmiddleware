@@ -2581,12 +2581,18 @@ const PRIMARY_FALLBACK_STAGES = ['node_selection', 'node_auth', 'create_backup']
  * partial archive is taken without stopping the server, and only after a failure of the secondary node. A file that
  * the node made but that could not be queued would fail on the primary the
  * same way; one the node never made is the node's failure.
+ *
+ * A `primaryDeep` profile goes there only when no secondary could be selected
+ * (an app with one running location). Where a secondary exists and failed, the
+ * last attempt stays on it, which can still fall back to the full backup.
  */
 function canRetryOnPrimary(componentProfiles, lastFailure) {
   return Boolean(componentProfiles)
     && Object.values(componentProfiles).every((profile) => profile && (profile.primarySafe === true || profile.primaryDeep === true))
     && Boolean(lastFailure)
     && PRIMARY_FALLBACK_STAGES.includes(lastFailure.stage)
+    && (lastFailure.stage === 'node_selection'
+      || Object.values(componentProfiles).every((profile) => profile.primarySafe === true))
     && (lastFailure.taskFailures || []).every((failure) => failure.nodeSide === true);
 }
 

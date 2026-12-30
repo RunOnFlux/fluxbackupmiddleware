@@ -401,7 +401,7 @@ async function collectDeepSnapshot(sources, list, limits = {}) {
     }
     const modified = Date.parse(item.modifiedAt);
     // A file with no time that can be read counts as just written.
-    newest = Math.max(newest, Number.isFinite(modified) ? modified : Infinity);
+    newest = Math.max(newest, Number.isFinite(modified) ? modified : Date.now());
     lines.push(`f|${path}|${item.size}|${item.modifiedAt}`);
   };
   for (let i = 0; i < sources.length; i += 1) {
