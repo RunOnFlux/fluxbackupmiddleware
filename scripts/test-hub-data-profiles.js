@@ -88,6 +88,18 @@ const CASES = [
       'Mods.disabled',
     ],
   },
+  {
+    id: 'cs2-data',
+    component: 'counterstrike2counterstrike2',
+    repotag: 'runonflux/cs2-server-flux',
+    volume: { '': [dir('flux', 6000), dir('cfg'), dir('css'), file('banned_user.cfg')], flux: FLUX },
+    sources: [
+      'flux/state.json',
+      'cfg',
+      'css',
+      'banned_user.cfg',
+    ],
+  },
 ];
 
 async function main() {

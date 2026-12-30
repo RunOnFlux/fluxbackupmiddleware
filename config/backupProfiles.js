@@ -1477,4 +1477,11 @@ module.exports = [
     match: { name: '^corekeeper', repotag: '(^|/)corekeeper-server-flux', component: '^corekeeper' },
     include: hubData(['DedicatedServer']),
   },
+  {
+    // Counter-Strike 2 on runonflux/cs2-server-flux.
+    // cfg, the CounterStrikeSharp plugins and configs (css) and the ban lists.
+    id: 'cs2-data',
+    match: { name: '^counterstrike2', repotag: '(^|/)cs2-server-flux', component: '^counterstrike2' },
+    include: hubData(['cfg']),
+  },
 ];
