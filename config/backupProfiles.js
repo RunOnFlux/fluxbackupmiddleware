@@ -100,6 +100,15 @@
  * anything failing. `ignoreChanges` is no use there either: on the primary the
  * game writes the file in place, not whole.
  *
+ * `primaryDeep` (a profile option, true): the other way onto the primary, for
+ * a game whose saves the listings above cannot be counted on to see. There,
+ * and only there, every file under what is archived is listed before and after
+ * (collectDeepSnapshot), `ignoreChanges` is not applied, and the archive waits
+ * for a quiet moment (`primaryQuiet: false` skips the wait). It proves the
+ * archive is the volume at one instant, not that the game had finished a save
+ * of several files then; a write that leaves size and time alone (a
+ * memory-mapped file) is not seen.
+ *
  * `restoreClear` (a profile option, [{ folder, name }]): what a restore of
  * this profile's archive removes besides the entries it replaces, in each
  * folder matching `folder` (relative to appdata, `*` for one path segment)
@@ -887,10 +896,7 @@ module.exports = [
     // As in the hub's catalogue. Not the Ascended profile's: that match is
     // `arksurvivalascended`, and this layout has Saved/ under the data volume.
     match: { name: '^arksurvivalevolved', repotag: '(^|/)ase-server-flux', component: '^arksurvivalevolved' },
-    // As for Ascended: the map folders' files are listed, so a save written
-    // while the archive is taken is seen: tar fails or the archive is taken
-    // again. A cluster transfer file, deeper, is only seen if its size changes.
-    primarySafe: true,
+    primaryDeep: true,
     include: [
       // Each map folder: the world, every player's .arkprofile and tribe's
       // .arktribe and whatever else is there, but not the dated copies, the
@@ -944,6 +950,10 @@ module.exports = [
     // deleted by the image), and the tar.gz of the worlds the image makes on
     // every start and every few hours (flux/backups, 8.6 MB on a fresh world).
     id: 'soulmask-world',
+    primaryDeep: true,
+    // One SQLite database with its WAL, which commits every few seconds: any
+    // instant of the pair is whole, and it would never be quiet for longer.
+    primaryQuiet: false,
     // As in the hub's catalogue.
     match: { name: '^soulmask', repotag: '(^|/)soulmask-server-flux', component: '^soulmask' },
     // The world's WAL and shared-memory files are archived with it, and a
@@ -1014,6 +1024,10 @@ module.exports = [
     // game_0_backup_N.db, each as large as game_0.db, and the tar.gz of the
     // world the image makes on every start and every few hours (flux/backups).
     id: 'conan-exiles-world',
+    primaryDeep: true,
+    // One SQLite database with its WAL, which commits every few seconds: any
+    // instant of the pair is whole, and it would never be quiet for longer.
+    primaryQuiet: false,
     // As in the hub's catalogue. It also matches the earlier alinmear/
     // docker-conanexiles, whose volume has no Saved at its top: that one gets
     // the full backup.
@@ -1076,6 +1090,7 @@ module.exports = [
     // .flux-restore-* scratch folders that images before 1.0.1 make on the
     // synced volume, each holding a whole copy of the save.
     id: 'scum-world',
+    primaryDeep: true,
     // As in the hub's catalogue.
     match: { name: '^scum', repotag: '(^|/)scum-server-flux', component: '^scum' },
     // SaveFiles/SCUM.db is the image's snapshot, one whole database written
@@ -1146,6 +1161,7 @@ module.exports = [
     // (the server's own modules), maps, resource, gamemodes, scenes, lua,
     // settings, particles and cfg, in which the owner's files sit too.
     id: 'garrysmod-data',
+    primaryDeep: true,
     // As in the hub's catalogue. It also matches ich777/steamcmd:garrysmod,
     // whose volume is the whole install: that one gets the full backup.
     match: { name: 'garrysmod', repotag: 'steamcmd:garrysmod', component: '^garrysmod' },
@@ -1486,6 +1502,7 @@ module.exports = [
     // Worlds (.wld and .twld), Mods and ModConfigs. Left out besides flux/backups:
     // the game's own dated zips in Worlds/Backups and its .bak copies.
     id: 'tmodloader-data',
+    primaryDeep: true,
     match: { name: '^tmodloader', repotag: '(^|/)tmodloader-server-flux', component: '^tmodloader' },
     restoreClear: HUB_RESTORE_CLEAR,
     include: [
@@ -1502,6 +1519,7 @@ module.exports = [
     // Icarus on runonflux/icarus-server-flux.
     // The prospects (PlayerData), the server's ini and lists, and the owner's paks.
     id: 'icarus-data',
+    primaryDeep: true,
     match: { name: '^icarus', repotag: '(^|/)icarus-server-flux', component: '^icarus' },
     restoreClear: HUB_RESTORE_CLEAR,
     include: hubData(['PlayerData', 'Config']),
@@ -1510,6 +1528,7 @@ module.exports = [
     // Sons of the Forest on runonflux/sotf-server-flux.
     // userdata/: the saves, the server's cfg and the owners list.
     id: 'sotf-data',
+    primaryDeep: true,
     match: { name: '^sonsoftheforest', repotag: '(^|/)sotf-server-flux', component: '^sonsoftheforest' },
     restoreClear: HUB_RESTORE_CLEAR,
     include: hubData(['userdata']),
@@ -1519,6 +1538,7 @@ module.exports = [
     // Cluster_1 (the worlds and their settings) and flux/world.json and mods.json,
     // which the image's own backups do not hold.
     id: 'dst-data',
+    primaryDeep: true,
     match: { name: '^dontstarvetogether', repotag: '(^|/)dst-server-flux', component: '^dontstarvetogether' },
     restoreClear: HUB_RESTORE_CLEAR,
     include: hubData(['Cluster_1']),
@@ -1527,6 +1547,7 @@ module.exports = [
     // Core Keeper on runonflux/corekeeper-server-flux.
     // DedicatedServer (worlds and settings), the installed mods and flux/settings.
     id: 'corekeeper-data',
+    primaryDeep: true,
     match: { name: '^corekeeper', repotag: '(^|/)corekeeper-server-flux', component: '^corekeeper' },
     restoreClear: HUB_RESTORE_CLEAR,
     include: hubData(['DedicatedServer']),
@@ -1535,6 +1556,7 @@ module.exports = [
     // Counter-Strike 2 on runonflux/cs2-server-flux.
     // cfg, the CounterStrikeSharp plugins and configs (css) and the ban lists.
     id: 'cs2-data',
+    primaryDeep: true,
     match: { name: '^counterstrike2', repotag: '(^|/)cs2-server-flux', component: '^counterstrike2' },
     restoreClear: HUB_RESTORE_CLEAR,
     include: hubData(['cfg']),
@@ -1543,6 +1565,7 @@ module.exports = [
     // Euro and American Truck Simulator on runonflux/truckersim-server-flux.
     // The game's home folder (server packages, ban list) and flux/settings.json.
     id: 'truckersim-data',
+    primaryDeep: true,
     // The running server's log arrives on the standby at any moment, and Syncthing
     // renames it in whole.
     ignoreChanges: /^server\.log\.txt$/,
@@ -1555,6 +1578,7 @@ module.exports = [
     // SaveGames less the game's rolling copies in SaveGames/Server/Backups.
     // flux/worlds-seen.json stays: the image's world guard goes by it.
     id: 'abioticfactor-data',
+    primaryDeep: true,
     match: { name: '^abioticfactor', repotag: '(^|/)abioticfactor-server-flux', component: '^abioticfactor' },
     restoreClear: HUB_RESTORE_CLEAR,
     include: [
@@ -1586,6 +1610,7 @@ module.exports = [
     // ServerConfig.toml, Resources (the owner's client mods and plugins, which the
     // image's own backups do not hold) and flux/.
     id: 'beammp-data',
+    primaryDeep: true,
     match: { name: '^beammp', repotag: '(^|/)beammp-server-flux', component: '^beammp' },
     restoreClear: HUB_RESTORE_CLEAR,
     include: hubData(['Resources']),
@@ -1594,6 +1619,7 @@ module.exports = [
     // Unturned on runonflux/unturned-server-flux.
     // Default/: the world, the server's files and the Rocket plugins.
     id: 'unturned-data',
+    primaryDeep: true,
     match: { name: '^unturned', repotag: '(^|/)unturned-server-flux', component: '^unturned' },
     restoreClear: HUB_RESTORE_CLEAR,
     include: hubData(['Default'], [], { requests: false }),
@@ -1602,6 +1628,7 @@ module.exports = [
     // Foundry on runonflux/foundry-server-flux.
     // persistent/ (the worlds, each folder whole) and flux/settings and branch.
     id: 'foundry-data',
+    primaryDeep: true,
     match: { name: '^foundry', repotag: '(^|/)foundry-server-flux', component: '^foundry' },
     restoreClear: HUB_RESTORE_CLEAR,
     include: hubData(['persistent']),
@@ -1610,6 +1637,7 @@ module.exports = [
     // The Forest on runonflux/theforest-server-flux.
     // saves/ and config.cfg.
     id: 'theforest-data',
+    primaryDeep: true,
     match: { name: '^theforest', repotag: '(^|/)theforest-server-flux', component: '^theforest' },
     restoreClear: HUB_RESTORE_CLEAR,
     include: hubData(['saves', 'config.cfg']),
@@ -1618,6 +1646,7 @@ module.exports = [
     // Barotrauma on runonflux/barotrauma-server-flux.
     // Config, the local Mods and the campaigns (GameData).
     id: 'barotrauma-data',
+    primaryDeep: true,
     match: { name: '^barotrauma', repotag: '(^|/)barotrauma-server-flux', component: '^barotrauma' },
     restoreClear: HUB_RESTORE_CLEAR,
     include: hubData(['Config', 'GameData']),
@@ -1626,6 +1655,7 @@ module.exports = [
     // Killing Floor 2 on runonflux/killingfloor2-server-flux.
     // Config/ (the inis and ban list) and flux/ (mods list). No world is saved.
     id: 'killingfloor2-data',
+    primaryDeep: true,
     match: { name: '^killingfloor2', repotag: '(^|/)killingfloor2-server-flux', component: '^killingfloor2' },
     restoreClear: HUB_RESTORE_CLEAR,
     include: hubData(['Config']),

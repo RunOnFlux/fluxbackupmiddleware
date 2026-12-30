@@ -443,6 +443,88 @@ async function main() {
     assert(!calls.some((r) => r.url.endsWith('/apps/compressobject')), 'no room: nothing is written');
     assert.match(result.error, /no room on the primary/);
 
+    // --- primaryDeep: everything archived is compared, however deep ----------
+    const long = () => new Date(Date.now() - 3600 * 1000).toISOString();
+    const aFileItem = (name, extra = {}) => ({
+      name, size: 10, isFile: true, isDirectory: false, modifiedAt: long(), ...extra,
+    });
+    const dirItem = (name, extra = {}) => aFileItem(name, { isFile: false, isDirectory: true, ...extra });
+    const deepSave = aFileItem('player.sav', { modifiedAt: '2026-01-01T00:00:00.000Z' });
+    const tree = {
+      'appdata/RSDragonwilds/Saved': [dirItem('SaveGames'), dirItem('Config')],
+      'appdata/RSDragonwilds/Saved/SaveGames': [aFileItem('world.sav', { size: 100 }), dirItem('Players'), dirItem('link', { isSymbolicLink: true })],
+      'appdata/RSDragonwilds/Saved/SaveGames/Players': [dirItem('one')],
+      'appdata/RSDragonwilds/Saved/SaveGames/Players/one': [deepSave],
+      'appdata/RSDragonwilds/Saved/Config': [dirItem('LinuxServer')],
+      'appdata/RSDragonwilds/Saved/Config/LinuxServer': [aFileItem('Game.ini')],
+    };
+    const asked = [];
+    const treeRoute = {
+      match: (r) => r.method === 'get' && r.url.startsWith(`${NODE}/apps/getfolderinfo/`) && !r.url.includes('.flux-backup'),
+      reply: (r) => {
+        const dirPath = decodeURIComponent(r.url.split('/').pop());
+        asked.push(dirPath);
+        return tree[dirPath] ? success(JSON.parse(JSON.stringify(tree[dirPath]))) : missing();
+      },
+    };
+    // Each time the node writes the archive, `meanwhile` is what happens on the volume.
+    const takeOnPrimary = async (chosen, { meanwhile = () => {}, options = { onPrimary: true } } = {}) => {
+      calls.length = 0;
+      asked.length = 0;
+      const [start, poll] = compressRoute(['Succeeded']);
+      const sources = [];
+      routes = [treeRoute, anyCreateFolder, {
+        ...start,
+        reply: (r) => {
+          sources.push((typeof r.data === 'string' ? JSON.parse(r.data) : r.data).source);
+          meanwhile();
+          return start.reply(r);
+        },
+      }, poll, freeSpace(20 * 1024 ** 3), removeRoute(), fullBackupRoute, ...listingRoutes];
+      const run = await fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, [COMPONENT], { [COMPONENT]: chosen }, null, options);
+      assert(!options.onPrimary || !calls.some((r) => r.url.endsWith('/apps/appendbackuptask')));
+      return { run, sources };
+    };
+    const shallowProfile = { ...profile, primarySafe: true };
+    const deepProfile = { ...profile, primarySafe: false, primaryDeep: true };
+    const rewrite = () => { deepSave.modifiedAt = new Date(Date.parse(deepSave.modifiedAt) + 1000).toISOString(); };
+
+    const shallow = await takeOnPrimary(shallowProfile, { meanwhile: rewrite });
+    assert.strictEqual(shallow.run.status, 'completed', 'the listings alone do not see a deep same-size rewrite');
+    const calm = await takeOnPrimary(deepProfile);
+    assert.strictEqual(calm.run.status, 'completed');
+    assert.deepStrictEqual(calm.sources, shallow.sources, 'comparing deeper changes nothing that is archived');
+    assert(asked.includes('appdata/RSDragonwilds/Saved/SaveGames/Players/one'));
+    assert(!asked.some((dirPath) => dirPath.endsWith('/link')), 'a symbolic link is not followed');
+
+    const busyWorld = await takeOnPrimary(deepProfile, { meanwhile: rewrite });
+    assert.strictEqual(busyWorld.run.status, 'failed');
+    assert.match(busyWorld.run.error, /files changed while archiving/);
+    assert.strictEqual(busyWorld.sources.length, 2, 'written again once');
+    const ignoring = await takeOnPrimary({ ...deepProfile, ignoreChanges: /player\.sav/ }, { meanwhile: rewrite });
+    assert.strictEqual(ignoring.run.status, 'failed', 'ignoreChanges is not applied on the primary');
+
+    deepSave.modifiedAt = new Date().toISOString();
+    const justWritten = await takeOnPrimary(deepProfile);
+    assert.strictEqual(justWritten.run.status, 'failed');
+    assert.match(justWritten.run.error, /written in the last 10s/);
+    assert.strictEqual(justWritten.sources.length, 0, 'nothing is written while a save may be going on');
+    const database = await takeOnPrimary({ ...deepProfile, primaryQuiet: false });
+    assert.strictEqual(database.run.status, 'completed', 'a single database does not wait for quiet');
+
+    const standby = await takeOnPrimary(deepProfile, { options: {} });
+    assert.strictEqual(standby.run.status, 'completed');
+    assert(!asked.some((dirPath) => dirPath.endsWith('/Players/one')), 'a standby is listed as before');
+
+    const limited = await backupProfiles.collectDeepSnapshot(
+      ['appdata/RSDragonwilds/Saved/SaveGames'],
+      async (dirPath) => tree[dirPath ? `appdata/${dirPath}` : 'appdata'] || [dirItem('SaveGames')],
+      { folders: 1 },
+    );
+    assert.strictEqual(limited.complete, false, 'past the limit nothing is claimed');
+    const gone = await backupProfiles.collectDeepSnapshot(['appdata/gone'], async () => []);
+    assert.strictEqual(gone.complete, false, 'nor about what cannot be found');
+
     // With no profile there is nothing to take on the primary.
     calls.length = 0;
     routes = [fullBackupRoute, ...listingRoutes];
@@ -485,6 +567,8 @@ async function main() {
     );
     const taken = (id) => canRetryOnPrimary({ c: allProfiles.find((candidate) => candidate.id === id) }, { stage: 'node_selection', taskFailures: [] });
     assert.strictEqual(taken('ark-evolved-world'), true, 'ARK: Survival Evolved is taken on the primary');
+    // Taken there with every file compared.
+    ['soulmask-world', 'conan-exiles-world', 'scum-world', 'unturned-data', 'foundry-data', 'dst-data'].forEach((id) => assert.strictEqual(taken(id), true, id));
     // Games whose saves a listing cannot see change on a running server.
     ['zomboid-world', '7dtd-world', 'hytale-world', 'windrose-world', 'minecraft-java-world', 'minecraft-bedrock-world'].forEach((id) => {
       const unsafe = allProfiles.find((candidate) => candidate.id === id);

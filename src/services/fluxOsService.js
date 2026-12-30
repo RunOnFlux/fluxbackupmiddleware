@@ -1152,6 +1152,12 @@ const profiledArchiveName = (component) => `flux-profile_${component.toLowerCase
  */
 const PRIMARY_MIN_FREE_AFTER_BYTES = 1024 ** 3;
 const PRIMARY_MAX_FREE_SHARE = 0.25;
+/**
+ * A `primaryDeep` archive waits for a moment this long after the last write,
+ * unless the profile says `primaryQuiet: false`: a save spanning several files
+ * is then unlikely to be half written.
+ */
+const PRIMARY_QUIET_MS = 10 * 1000;
 
 /** The bytes free on a component's volume, as the node reports them. */
 async function getVolumeAvailableBytes(node, zelidAuth, appname, component) {
@@ -1195,10 +1201,9 @@ async function getVolumeAvailableBytes(node, zelidAuth, appname, component) {
  *   retried on another node rather than read as a missing layout
  */
 async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, profile, diagnostics, reachPrimary = null, options = {}) {
-  const listAll = () => backupProfiles.collectProfileListings(
-    profile,
-    (folder) => listVolumeFolder(node, zelidAuth, appname, component, folder ? `appdata/${folder}` : 'appdata'),
-  );
+  const list = (folder) => listVolumeFolder(node, zelidAuth, appname, component, folder ? `appdata/${folder}` : 'appdata');
+  const listAll = () => backupProfiles.collectProfileListings(profile, list);
+  const deep = Boolean(options.onPrimary && profile.primaryDeep);
   // The plan for a listing, listed once more after a wait when its files were still arriving.
   const settle = async (first) => {
     let listed = first;
@@ -1240,6 +1245,21 @@ async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, 
   }
 
   for (let attempt = 1; ; attempt += 1) {
+    let before = null;
+    if (deep) {
+      before = await backupProfiles.collectDeepSnapshot(plan.sources, list);
+      if (!before.complete) return { fits: false, changing: true, reason: before.reason };
+      if (profile.primaryQuiet !== false && Date.now() - before.newest < PRIMARY_QUIET_MS) {
+        if (attempt >= PROFILE_ARCHIVE_ATTEMPTS) {
+          return { fits: false, changing: true, reason: `files were written in the last ${PRIMARY_QUIET_MS / 1000}s, ${attempt} times` };
+        }
+        await new Promise((resolve) => { setTimeout(resolve, PROFILE_UNSETTLED_WAIT_MS); });
+        ({ listed: listings, planned: plan } = await settle(await listAll()));
+        if (!plan.fits) return plan;
+        continue; // eslint-disable-line no-continue
+      }
+    }
+
     try {
       await compressOnNode(node, zelidAuth, {
         appname,
@@ -1253,7 +1273,14 @@ async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, 
     }
 
     const after = await listAll();
-    if (backupProfiles.sameListings(listings, after, profile.ignoreChanges)) break;
+    // `ignoreChanges` is for files a game replaces whole on the standby: on the
+    // running primary every change counts.
+    let unchanged = backupProfiles.sameListings(listings, after, deep ? null : profile.ignoreChanges);
+    if (unchanged && deep) {
+      const now = await backupProfiles.collectDeepSnapshot(plan.sources, list);
+      unchanged = now.complete && now.state === before.state;
+    }
+    if (unchanged) break;
     if (attempt >= PROFILE_ARCHIVE_ATTEMPTS) {
       return { fits: false, changing: true, reason: `the files changed while archiving, ${attempt} times` };
     }

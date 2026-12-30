@@ -2577,15 +2577,14 @@ const PRIMARY_FALLBACK_STAGES = ['node_selection', 'node_auth', 'create_backup']
 
 /**
  * Whether the last attempt goes to the primary: only for an app whose every
- * component has a backup profile marked `primarySafe`, whose partial archive
- * is taken without stopping the server and cannot be caught half-way through
- * a save there, and only after a failure of the secondary node. A file that
+ * component has a backup profile marked `primarySafe` or `primaryDeep`, whose
+ * partial archive is taken without stopping the server, and only after a failure of the secondary node. A file that
  * the node made but that could not be queued would fail on the primary the
  * same way; one the node never made is the node's failure.
  */
 function canRetryOnPrimary(componentProfiles, lastFailure) {
   return Boolean(componentProfiles)
-    && Object.values(componentProfiles).every((profile) => profile && profile.primarySafe === true)
+    && Object.values(componentProfiles).every((profile) => profile && (profile.primarySafe === true || profile.primaryDeep === true))
     && Boolean(lastFailure)
     && PRIMARY_FALLBACK_STAGES.includes(lastFailure.stage)
     && (lastFailure.taskFailures || []).every((failure) => failure.nodeSide === true);

@@ -365,6 +365,69 @@ function sameListings(before, after, ignore = null) {
   return describe(before) === describe(after);
 }
 
+/** The most a deep snapshot walks before giving up: each folder is a request to the node. */
+const MAX_DEEP_FOLDERS = 500;
+const MAX_DEEP_ENTRIES = 20000;
+
+/**
+ * Every file under the planned sources, however deep, with its size and
+ * modifiedAt: what the primary's archive is compared by (`primaryDeep`). Two
+ * equal snapshots around an archive mean no archived file was written in
+ * between, so the archive is the volume at one instant, as a power cut would
+ * leave it. Only for comparing: what is archived, and so what a restore
+ * replaces, stays the plan's. Symbolic links are not followed.
+ *
+ * @param {string[]} sources - planProfiledArchive's, each under appdata/
+ * @param {(folder: string) => Promise<object[]|null>} list - as collectProfileListings takes
+ * @returns {Promise<{complete: boolean, reason?: string, state?: string, newest?: number}>}
+ *   incomplete past the limits: nothing can then be said about the archive
+ */
+async function collectDeepSnapshot(sources, list, limits = {}) {
+  const maxFolders = limits.folders || MAX_DEEP_FOLDERS;
+  const maxEntries = limits.entries || MAX_DEEP_ENTRIES;
+  const listed = new Map();
+  const listOnce = (folder) => {
+    if (!listed.has(folder)) listed.set(folder, list(folder));
+    return listed.get(folder);
+  };
+  const lines = [];
+  const pending = [];
+  let newest = 0;
+  const add = (path, item) => {
+    if (item.isDirectory && !item.isSymbolicLink) {
+      lines.push(`d|${path}`);
+      pending.push(path);
+      return;
+    }
+    const modified = Date.parse(item.modifiedAt);
+    // A file with no time that can be read counts as just written.
+    newest = Math.max(newest, Number.isFinite(modified) ? modified : Infinity);
+    lines.push(`f|${path}|${item.size}|${item.modifiedAt}`);
+  };
+  for (let i = 0; i < sources.length; i += 1) {
+    const path = sources[i].replace(/^appdata\//, '');
+    // The middleware's own marker, not the app's data.
+    if (path === PROFILE_MARKER_DIR) continue; // eslint-disable-line no-continue
+    // eslint-disable-next-line no-await-in-loop
+    const siblings = await listOnce(parentOf(path));
+    const item = (siblings || []).find((entry) => entry && entry.name === baseName(path));
+    // What cannot be found cannot be compared.
+    if (!item) return { complete: false, reason: `${path} could not be found to compare` };
+    add(path, item);
+  }
+  for (let walked = 0; pending.length; walked += 1) {
+    if (walked >= maxFolders || lines.length > maxEntries) {
+      return { complete: false, reason: `more than ${maxFolders} folders or ${maxEntries} files to compare` };
+    }
+    const folder = pending.shift();
+    // eslint-disable-next-line no-await-in-loop
+    const inside = await listOnce(folder);
+    if (!inside) return { complete: false, reason: `${folder} went away while it was being compared` };
+    inside.forEach((item) => add(joinPath(folder, item.name), item));
+  }
+  return { complete: true, state: lines.sort().join('\n'), newest };
+}
+
 /**
  * A profile's `restoreClear`, as the restore side takes it: plain strings.
  *
@@ -388,5 +451,6 @@ module.exports = {
   collectProfileListings,
   planProfiledArchive,
   sameListings,
+  collectDeepSnapshot,
   restoreClearRules,
 };
