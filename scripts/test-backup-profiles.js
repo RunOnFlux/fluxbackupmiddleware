@@ -1878,12 +1878,12 @@ async function main() {
     // local mount, or in the image), so none of them may fall under a profile
     // written for another game: each marketplace component and image is checked.
     const withoutProfile = [
-      ['factorio', 'factoriotools/factorio:stable'], ['unturnedunturned', 'runonflux/unturned-server-flux:1.2.2'],
-      ['dontstarvetogetherdontstarvetogether', 'runonflux/dst-server-flux:1.0.1'], ['corekeepercorekeeper', 'runonflux/corekeeper-server-flux:1.0.4'],
-      ['tmodloadertmodloader', 'runonflux/tmodloader-server-flux:1.0.4'], ['theisletheisle', 'runonflux/theisle-server-flux:1.1.2'],
-      ['eurotrucksimulator2eurotrucksimulator2', 'runonflux/truckersim-server-flux:1.0.5'], ['americantrucksimulatoramericantrucksimulator', 'runonflux/truckersim-server-flux:1.0.5'],
-      ['teamfortress2teamfortress2', 'runonflux/tf2-server-flux:1.0.2'], ['vintagestoryvintagestory', 'runonflux/vintagestory-server-flux:1.0.3'],
-      ['beammpbeammp', 'runonflux/beammp-server-flux:1.0.3'], ['armareforgerarmareforger', 'runonflux/arma-reforger:latest'],
+      ['factorio', 'factoriotools/factorio:stable'],
+      // These two can keep nothing in flux/, so a restore could not clear a queued request.
+      ['theisletheisle', 'runonflux/theisle-server-flux:1.1.2'],
+      ['teamfortress2teamfortress2', 'runonflux/tf2-server-flux:1.0.2'],
+      ['vintagestoryvintagestory', 'runonflux/vintagestory-server-flux:1.0.3'],
+      ['armareforgerarmareforger', 'runonflux/arma-reforger:latest'],
     ];
     withoutProfile.forEach(([component, repotag]) => {
       assert.strictEqual(byComponent(component, { appname: `${component}1790000000000` }), null, `${component} by component`);

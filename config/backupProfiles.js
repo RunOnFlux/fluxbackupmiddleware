@@ -618,6 +618,99 @@ const MINECRAFT_JAVA_INSTALL = new RegExp([
   '^(neo)?forge-[\\d.]+(-[\\d.]+)?-(shim|installer)\\.jar(\\.log)?$',
 ].join('|'));
 
+/**
+ * The games on the hub's own images keep their install on a local (ml:) mount,
+ * so what makes their full backup large is what the image adds beside the save:
+ * flux/backups, a tar.gz of the save on every start and every few hours, up to
+ * a dozen of them. These profiles take everything else, so that a file nobody
+ * listed here is kept, not lost.
+ *
+ * Also left out of flux/: transfers, scratch folders, logs, and everything that
+ * waits for the next start (a restore, a new world, a panel edit not applied
+ * yet). The images' own backups hold none of these: restored later, they would
+ * be carried out over the restored data.
+ */
+const NEVER_KEPT = '\\.flux-|.*\\.part$|.*\\.tmp$|.*\\.sync-conflict-|\\.syncthing\\..*\\.tmp$|~syncthing~.*\\.tmp$';
+const FLUX_SCRATCH = new RegExp([
+  // transfers, scratch folders and the image's own backups
+  '^(backups|uploads|exports|tmp|logs|load-pending|plugins-pending)$',
+  // QUARANTINE, which has entries of its own
+  '^(corrupt|unsaved-worlds)$',
+  // what waits for the next start
+  '^(restore-request(\\.json)?|restore-pending\\.json|restore\\.json|load-pending\\.json|new-world\\.json)$',
+  '^(plugin-ops\\.json|pending\\.json|settings-pending\\.json|admins-pending\\.json|prospect-choice\\.json)$',
+  // update bookkeeping and logs
+  '^(update-target\\.json|update-failed\\.json|flux\\.log(\\.1)?|current\\.log|gslt-refused)$',
+  `^(${NEVER_KEPT})`,
+].join('|'), 'i');
+
+/**
+ * Where an image moves a save it cannot load, which may be the only copy of it.
+ * Each thing in them is archived on its own: a restore replaces what it holds
+ * and leaves what was moved there since.
+ */
+const QUARANTINE = ['flux/corrupt', 'flux/unsaved-worlds'].map((path) => ({
+  path, children: true, shallow: true, excludeChildren: new RegExp(`^(${NEVER_KEPT})`, 'i'),
+}));
+
+/**
+ * A restore replaces only what the archive holds, so a request or a panel edit
+ * made after the backup would still be in flux/ and be carried out over the
+ * restored data at the next start. The images' own restores drop them too.
+ */
+const HUB_RESTORE_CLEAR = [{
+  folder: 'flux',
+  name: /^(restore-request(\.json)?|restore-pending\.json|restore\.json|load-pending\.json|new-world\.json|plugin-ops\.json|pending\.json|settings-pending\.json|admins-pending\.json|prospect-choice\.json)$/,
+}];
+
+/** Refuses a folder with a sync still arriving in it, or in a folder listed under it. */
+function hubFolderSettled(listing, now = Date.now()) {
+  const inside = listing.flatMap((item) => (Array.isArray(item.children) ? item.children : []));
+  const arriving = syncArriving([...listing, ...(listing.leftOut || []), ...inside], now);
+  return arriving ? { reason: `${arriving.name} is still being synced`, unsettled: true } : null;
+}
+
+/**
+ * Whether the top of a hub image's data folder holds its flux/ state and one of
+ * the folders the game keeps its data in, with no sync arriving. A volume laid
+ * out otherwise (a community image holding the whole install) takes the full
+ * backup.
+ */
+function hubDataPresent(names) {
+  return (listing, now = Date.now()) => {
+    const all = [...listing, ...(listing.leftOut || [])];
+    const inside = listing.flatMap((item) => (Array.isArray(item.children) ? item.children : []));
+    const arriving = syncArriving([...all, ...inside], now);
+    if (arriving) return { reason: `${arriving.name} is still being synced`, unsettled: true };
+    if (!all.some((item) => item.isDirectory && item.name === 'flux')) return 'no flux folder';
+    return all.some((item) => names.includes(item.name) && Number(item.size) > 0) ? null : `no ${names.join(' or ')}`;
+  };
+}
+
+/**
+ * Everything at the top of appdata but flux/ and `elsewhere` (folders another
+ * entry takes), and everything in flux/ but FLUX_SCRATCH.
+ *
+ * With `requests` (an image the panel leaves requests for in flux/), the
+ * archive must restore something into flux/: a restore clears a folder only
+ * when it does, so without it a later request would run over the restored data.
+ */
+function hubData(world, elsewhere = [], { requests = true } = {}) {
+  const skipped = ['flux', ...elsewhere].join('|');
+  return [
+    {
+      path: 'flux', required: requests, children: true, excludeChildren: FLUX_SCRATCH,
+    },
+    ...QUARANTINE,
+    {
+      path: '',
+      children: true,
+      excludeChildren: new RegExp(`^(?:(?:${skipped})$|${NEVER_KEPT})`, 'i'),
+      validate: hubDataPresent(world),
+    },
+  ];
+}
+
 module.exports = [
   {
     // RuneScape: Dragonwilds. The volume is the image's whole DepotDownloader
@@ -897,7 +990,10 @@ module.exports = [
       // apart (the server commits every few seconds, and the standby's
       // database and WAL arrive on their own). The image's restore and world
       // guard find a backup by this name.
-      { path: 'flux/backups', latest: { name: /^\d{8}-\d{6}-soulmask\.tar\.gz$/, settledMs: 5 * 60 * 1000 } },
+      {
+        path: 'flux/backups',
+        latest: { name: /^\d{8}-\d{6}-soulmask\.tar\.gz$/, settledMs: 5 * 60 * 1000 },
+      },
       {
         path: '',
         children: true,
@@ -952,7 +1048,10 @@ module.exports = [
       // database and WAL arrive on their own). A restore point the owner can
       // pick from the panel; the image uses one by itself only when game_0.db
       // is missing or is not SQLite. It finds a backup by this name.
-      { path: 'flux/backups', latest: { name: /^\d{8}-\d{6}-conan\.tar\.gz$/, settledMs: 5 * 60 * 1000 } },
+      {
+        path: 'flux/backups',
+        latest: { name: /^\d{8}-\d{6}-conan\.tar\.gz$/, settledMs: 5 * 60 * 1000 },
+      },
       {
         path: '',
         children: true,
@@ -1019,7 +1118,10 @@ module.exports = [
       // snapshot is much newer, so on a node that still has one, restoring
       // this archive alone does not change what the game loads: restoring this
       // backup from the panel does. It finds a backup by this name.
-      { path: 'flux/backups', latest: { name: /^\d{8}-\d{6}-scum\.tar\.gz$/, settledMs: 5 * 60 * 1000 } },
+      {
+        path: 'flux/backups',
+        latest: { name: /^\d{8}-\d{6}-scum\.tar\.gz$/, settledMs: 5 * 60 * 1000 },
+      },
       {
         path: '',
         children: true,
@@ -1374,5 +1476,154 @@ module.exports = [
         validate: minecraftWorldPresent(javaWorld),
       },
     ],
+  },
+  {
+    // tModLoader on runonflux/tmodloader-server-flux.
+    // Worlds (.wld and .twld), Mods and ModConfigs. Left out besides flux/backups:
+    // the game's own dated zips in Worlds/Backups and its .bak copies.
+    id: 'tmodloader-data',
+    match: { name: '^tmodloader', repotag: '(^|/)tmodloader-server-flux', component: '^tmodloader' },
+    restoreClear: HUB_RESTORE_CLEAR,
+    include: [
+      {
+        path: 'Worlds',
+        children: true,
+        excludeChildren: /^Backups$|\.(wld|twld)\.bak\d*$|\.sync-conflict-|^\.syncthing\..*\.tmp$/i,
+        validate: hubFolderSettled,
+      },
+      ...hubData(['Worlds'], ['Worlds']),
+    ],
+  },
+  {
+    // Icarus on runonflux/icarus-server-flux.
+    // The prospects (PlayerData), the server's ini and lists, and the owner's paks.
+    id: 'icarus-data',
+    match: { name: '^icarus', repotag: '(^|/)icarus-server-flux', component: '^icarus' },
+    restoreClear: HUB_RESTORE_CLEAR,
+    include: hubData(['PlayerData', 'Config']),
+  },
+  {
+    // Sons of the Forest on runonflux/sotf-server-flux.
+    // userdata/: the saves, the server's cfg and the owners list.
+    id: 'sotf-data',
+    match: { name: '^sonsoftheforest', repotag: '(^|/)sotf-server-flux', component: '^sonsoftheforest' },
+    restoreClear: HUB_RESTORE_CLEAR,
+    include: hubData(['userdata']),
+  },
+  {
+    // Don't Starve Together on runonflux/dst-server-flux.
+    // Cluster_1 (the worlds and their settings) and flux/world.json and mods.json,
+    // which the image's own backups do not hold.
+    id: 'dst-data',
+    match: { name: '^dontstarvetogether', repotag: '(^|/)dst-server-flux', component: '^dontstarvetogether' },
+    restoreClear: HUB_RESTORE_CLEAR,
+    include: hubData(['Cluster_1']),
+  },
+  {
+    // Core Keeper on runonflux/corekeeper-server-flux.
+    // DedicatedServer (worlds and settings), the installed mods and flux/settings.
+    id: 'corekeeper-data',
+    match: { name: '^corekeeper', repotag: '(^|/)corekeeper-server-flux', component: '^corekeeper' },
+    restoreClear: HUB_RESTORE_CLEAR,
+    include: hubData(['DedicatedServer']),
+  },
+  {
+    // Counter-Strike 2 on runonflux/cs2-server-flux.
+    // cfg, the CounterStrikeSharp plugins and configs (css) and the ban lists.
+    id: 'cs2-data',
+    match: { name: '^counterstrike2', repotag: '(^|/)cs2-server-flux', component: '^counterstrike2' },
+    restoreClear: HUB_RESTORE_CLEAR,
+    include: hubData(['cfg']),
+  },
+  {
+    // Euro and American Truck Simulator on runonflux/truckersim-server-flux.
+    // The game's home folder (server packages, ban list) and flux/settings.json.
+    id: 'truckersim-data',
+    // The running server's log arrives on the standby at any moment, and Syncthing
+    // renames it in whole.
+    ignoreChanges: /^server\.log\.txt$/,
+    match: { name: '^(eurotrucksimulator2|americantrucksimulator)', repotag: '(^|/)truckersim-server-flux', component: '^(eurotrucksimulator2|americantrucksimulator)' },
+    restoreClear: HUB_RESTORE_CLEAR,
+    include: hubData(['Euro Truck Simulator 2', 'American Truck Simulator']),
+  },
+  {
+    // Abiotic Factor on runonflux/abioticfactor-server-flux.
+    // SaveGames less the game's rolling copies in SaveGames/Server/Backups.
+    // flux/worlds-seen.json stays: the image's world guard goes by it.
+    id: 'abioticfactor-data',
+    match: { name: '^abioticfactor', repotag: '(^|/)abioticfactor-server-flux', component: '^abioticfactor' },
+    restoreClear: HUB_RESTORE_CLEAR,
+    include: [
+      {
+        path: 'SaveGames/Server/Worlds',
+        required: true,
+        children: true,
+        excludeChildren: /\.sync-conflict-|^\.syncthing\..*\.tmp$/i,
+        validate: hubFolderSettled,
+      },
+      {
+        path: 'SaveGames/Server',
+        required: true,
+        children: true,
+        excludeChildren: /^(Backups|Worlds)$|\.sync-conflict-|^\.syncthing\..*\.tmp$/i,
+        validate: hubFolderSettled,
+      },
+      {
+        path: 'SaveGames',
+        children: true,
+        excludeChildren: /^Server$|\.sync-conflict-|^\.syncthing\..*\.tmp$/i,
+        validate: hubFolderSettled,
+      },
+      ...hubData(['SaveGames'], ['SaveGames']),
+    ],
+  },
+  {
+    // BeamMP on runonflux/beammp-server-flux.
+    // ServerConfig.toml, Resources (the owner's client mods and plugins, which the
+    // image's own backups do not hold) and flux/.
+    id: 'beammp-data',
+    match: { name: '^beammp', repotag: '(^|/)beammp-server-flux', component: '^beammp' },
+    restoreClear: HUB_RESTORE_CLEAR,
+    include: hubData(['Resources']),
+  },
+  {
+    // Unturned on runonflux/unturned-server-flux.
+    // Default/: the world, the server's files and the Rocket plugins.
+    id: 'unturned-data',
+    match: { name: '^unturned', repotag: '(^|/)unturned-server-flux', component: '^unturned' },
+    restoreClear: HUB_RESTORE_CLEAR,
+    include: hubData(['Default'], [], { requests: false }),
+  },
+  {
+    // Foundry on runonflux/foundry-server-flux.
+    // persistent/ (the worlds, each folder whole) and flux/settings and branch.
+    id: 'foundry-data',
+    match: { name: '^foundry', repotag: '(^|/)foundry-server-flux', component: '^foundry' },
+    restoreClear: HUB_RESTORE_CLEAR,
+    include: hubData(['persistent']),
+  },
+  {
+    // The Forest on runonflux/theforest-server-flux.
+    // saves/ and config.cfg.
+    id: 'theforest-data',
+    match: { name: '^theforest', repotag: '(^|/)theforest-server-flux', component: '^theforest' },
+    restoreClear: HUB_RESTORE_CLEAR,
+    include: hubData(['saves', 'config.cfg']),
+  },
+  {
+    // Barotrauma on runonflux/barotrauma-server-flux.
+    // Config, the local Mods and the campaigns (GameData).
+    id: 'barotrauma-data',
+    match: { name: '^barotrauma', repotag: '(^|/)barotrauma-server-flux', component: '^barotrauma' },
+    restoreClear: HUB_RESTORE_CLEAR,
+    include: hubData(['Config', 'GameData']),
+  },
+  {
+    // Killing Floor 2 on runonflux/killingfloor2-server-flux.
+    // Config/ (the inis and ban list) and flux/ (mods list). No world is saved.
+    id: 'killingfloor2-data',
+    match: { name: '^killingfloor2', repotag: '(^|/)killingfloor2-server-flux', component: '^killingfloor2' },
+    restoreClear: HUB_RESTORE_CLEAR,
+    include: hubData(['Config']),
   },
 ];
