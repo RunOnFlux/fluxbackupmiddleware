@@ -122,6 +122,19 @@ const CASES = [
       'SaveGames/Server/Admin.ini',
     ],
   },
+  {
+    id: 'tf2-data',
+    component: 'teamfortress2teamfortress2',
+    repotag: 'runonflux/tf2-server-flux',
+    volume: { '': [dir('flux', 6000), dir('custom'), dir('addons'), dir('cfg-sourcemod'), file('banned_ip.cfg')], flux: FLUX },
+    sources: [
+      'flux/state.json',
+      'custom',
+      'addons',
+      'cfg-sourcemod',
+      'banned_ip.cfg',
+    ],
+  },
 ];
 
 async function main() {

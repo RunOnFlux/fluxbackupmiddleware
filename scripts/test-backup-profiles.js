@@ -1879,7 +1879,7 @@ async function main() {
     // written for another game: each marketplace component and image is checked.
     const withoutProfile = [
       ['factorio', 'factoriotools/factorio:stable'], ['unturnedunturned', 'runonflux/unturned-server-flux:1.2.2'],
-      ['teamfortress2teamfortress2', 'runonflux/tf2-server-flux:1.0.2'], ['vintagestoryvintagestory', 'runonflux/vintagestory-server-flux:1.0.3'],
+      ['vintagestoryvintagestory', 'runonflux/vintagestory-server-flux:1.0.3'],
       ['beammpbeammp', 'runonflux/beammp-server-flux:1.0.3'], ['armareforgerarmareforger', 'runonflux/arma-reforger:latest'],
     ];
     withoutProfile.forEach(([component, repotag]) => {

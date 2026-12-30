@@ -1503,4 +1503,12 @@ module.exports = [
       ...hubData(['SaveGames'], ['SaveGames']),
     ],
   },
+  {
+    // Team Fortress 2 on runonflux/tf2-server-flux.
+    // The owner's maps and cfg (custom), SourceMod (addons, cfg-sourcemod) and the
+    // ban lists.
+    id: 'tf2-data',
+    match: { name: '^teamfortress2', repotag: '(^|/)tf2-server-flux', component: '^teamfortress2' },
+    include: hubData(['custom', 'addons', 'cfg-sourcemod']),
+  },
 ];
