@@ -1878,7 +1878,7 @@ async function main() {
     // local mount, or in the image), so none of them may fall under a profile
     // written for another game: each marketplace component and image is checked.
     const withoutProfile = [
-      ['factorio', 'factoriotools/factorio:stable'], ['unturnedunturned', 'runonflux/unturned-server-flux:1.2.2'],
+      ['factorio', 'factoriotools/factorio:stable'],
       ['vintagestoryvintagestory', 'runonflux/vintagestory-server-flux:1.0.3'],
       ['armareforgerarmareforger', 'runonflux/arma-reforger:latest'],
     ];

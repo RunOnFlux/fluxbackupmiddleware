@@ -1519,4 +1519,11 @@ module.exports = [
     match: { name: '^beammp', repotag: '(^|/)beammp-server-flux', component: '^beammp' },
     include: hubData(['Resources']),
   },
+  {
+    // Unturned on runonflux/unturned-server-flux.
+    // Default/: the world, the server's files and the Rocket plugins.
+    id: 'unturned-data',
+    match: { name: '^unturned', repotag: '(^|/)unturned-server-flux', component: '^unturned' },
+    include: hubData(['Default']),
+  },
 ];

@@ -146,6 +146,16 @@ const CASES = [
       'ServerConfig.toml',
     ],
   },
+  {
+    id: 'unturned-data',
+    component: 'unturnedunturned',
+    repotag: 'runonflux/unturned-server-flux',
+    volume: { '': [dir('flux', 6000), dir('Default')], flux: FLUX },
+    sources: [
+      'flux/state.json',
+      'Default',
+    ],
+  },
 ];
 
 async function main() {
