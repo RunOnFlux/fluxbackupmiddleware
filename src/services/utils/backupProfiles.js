@@ -386,8 +386,10 @@ async function collectDeepSnapshot(sources, list, limits = {}) {
   const maxFolders = limits.folders || MAX_DEEP_FOLDERS;
   const maxEntries = limits.entries || MAX_DEEP_ENTRIES;
   const listed = new Map();
+  // Each listing with the moment it arrived: a walk can take far longer than
+  // the quiet wait, so a file's age is measured from when it was seen.
   const listOnce = (folder) => {
-    if (!listed.has(folder)) listed.set(folder, list(folder));
+    if (!listed.has(folder)) listed.set(folder, list(folder).then((items) => ({ items, at: Date.now() })));
     return listed.get(folder);
   };
   const lines = [];
@@ -395,8 +397,7 @@ async function collectDeepSnapshot(sources, list, limits = {}) {
   // How far from now the closest write is, either way: one file dated ahead
   // says nothing about the others.
   let quietFor = Infinity;
-  const now = Date.now();
-  const add = (path, item) => {
+  const add = (path, item, seenAt) => {
     if (item.isDirectory && !item.isSymbolicLink) {
       lines.push(`d|${path}`);
       pending.push(path);
@@ -404,7 +405,7 @@ async function collectDeepSnapshot(sources, list, limits = {}) {
     }
     const modified = Date.parse(item.modifiedAt);
     // A file with no time that can be read counts as just written.
-    quietFor = Math.min(quietFor, Number.isFinite(modified) ? Math.abs(now - modified) : 0);
+    quietFor = Math.min(quietFor, Number.isFinite(modified) ? Math.abs(seenAt - modified) : 0);
     lines.push(`f|${path}|${item.size}|${item.modifiedAt}`);
   };
   for (let i = 0; i < sources.length; i += 1) {
@@ -412,11 +413,11 @@ async function collectDeepSnapshot(sources, list, limits = {}) {
     // The middleware's own marker, not the app's data.
     if (path === PROFILE_MARKER_DIR) continue; // eslint-disable-line no-continue
     // eslint-disable-next-line no-await-in-loop
-    const siblings = await listOnce(parentOf(path));
+    const { items: siblings, at } = await listOnce(parentOf(path));
     const item = (siblings || []).find((entry) => entry && entry.name === baseName(path));
     // What cannot be found cannot be compared.
     if (!item) return { complete: false, reason: `${path} could not be found to compare` };
-    add(path, item);
+    add(path, item, at);
   }
   for (let walked = 0; pending.length; walked += 1) {
     if (walked >= maxFolders || lines.length > maxEntries) {
@@ -424,9 +425,9 @@ async function collectDeepSnapshot(sources, list, limits = {}) {
     }
     const folder = pending.shift();
     // eslint-disable-next-line no-await-in-loop
-    const inside = await listOnce(folder);
+    const { items: inside, at } = await listOnce(folder);
     if (!inside) return { complete: false, reason: `${folder} went away while it was being compared` };
-    inside.forEach((item) => add(joinPath(folder, item.name), item));
+    inside.forEach((item) => add(joinPath(folder, item.name), item, at));
   }
   return { complete: true, state: lines.sort().join('\n'), quietFor };
 }

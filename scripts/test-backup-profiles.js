@@ -530,6 +530,22 @@ async function main() {
       { folders: 1 },
     );
     assert.strictEqual(limited.complete, false, 'past the limit nothing is claimed');
+    // A walk longer than the quiet wait: a file written as its folder is
+    // listed is still seen as just written.
+    const realNow = Date.now;
+    let clock = realNow();
+    try {
+      Date.now = () => clock;
+      const slow = await backupProfiles.collectDeepSnapshot(['appdata/world'], async (dirPath) => {
+        clock += 30 * 1000;
+        if (!dirPath) return [dirItem('world')];
+        if (dirPath === 'world') return [dirItem('late')];
+        return [aFileItem('r.sav', { modifiedAt: new Date(clock - 200).toISOString() })];
+      });
+      assert.strictEqual(slow.quietFor, 200);
+    } finally {
+      Date.now = realNow;
+    }
     const gone = await backupProfiles.collectDeepSnapshot(['appdata/gone'], async () => []);
     assert.strictEqual(gone.complete, false, 'nor about what cannot be found');
 
