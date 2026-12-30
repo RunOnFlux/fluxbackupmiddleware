@@ -1303,7 +1303,7 @@ async function syncSyncthingApps() {
     for (let i = 0; i < newAppsToAdd.length; i += 1) {
       const app = newAppsToAdd[i];
       const isMarketplace = marketplaceClassificationAvailable
-        ? Number(marketplaceService.matchesMarketplaceRepotags(app.repotags, marketplaceTemplates))
+        ? Number(marketplaceService.matchesMarketplaceApp(app, marketplaceTemplates))
         : null;
       try {
         const result = await upsertAutomaticBackupApp(dbCli, app, isMarketplace);
@@ -1326,8 +1326,8 @@ async function syncSyncthingApps() {
         const app = syncthingApps[i];
         const existingApp = existingAppsByName.get(normalizeAppName(app.appName));
         if (existingApp) {
-          const matchesMarketplace = marketplaceService.matchesMarketplaceRepotags(
-            app.repotags,
+          const matchesMarketplace = marketplaceService.matchesMarketplaceApp(
+            app,
             marketplaceTemplates,
           );
           const isMarketplace = marketplaceService.getMarketplaceClassificationUpdate(
