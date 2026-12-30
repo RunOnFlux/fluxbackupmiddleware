@@ -1455,4 +1455,11 @@ module.exports = [
       ...hubData(['Saved'], ['Saved']),
     ],
   },
+  {
+    // Sons of the Forest on runonflux/sotf-server-flux.
+    // userdata/: the saves, the server's cfg and the owners list.
+    id: 'sotf-data',
+    match: { name: '^sonsoftheforest', repotag: '(^|/)sotf-server-flux', component: '^sonsoftheforest' },
+    include: hubData(['userdata']),
+  },
 ];

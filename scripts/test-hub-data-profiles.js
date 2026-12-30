@@ -56,6 +56,16 @@ const CASES = [
       'flux/backups/20260102-000000-theisle.tar.gz',
     ],
   },
+  {
+    id: 'sotf-data',
+    component: 'sonsoftheforestsonsoftheforest',
+    repotag: 'runonflux/sotf-server-flux',
+    volume: { '': [dir('flux', 6000), dir('userdata')], flux: FLUX },
+    sources: [
+      'flux/state.json',
+      'userdata',
+    ],
+  },
 ];
 
 async function main() {
