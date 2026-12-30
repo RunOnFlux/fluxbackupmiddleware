@@ -189,6 +189,16 @@ const CASES = [
       'GameData',
     ],
   },
+  {
+    id: 'killingfloor2-data',
+    component: 'killingfloor2killingfloor2',
+    repotag: 'runonflux/killingfloor2-server-flux',
+    volume: { '': [dir('flux', 6000), dir('Config')], flux: FLUX },
+    sources: [
+      'flux/state.json',
+      'Config',
+    ],
+  },
 ];
 
 async function main() {

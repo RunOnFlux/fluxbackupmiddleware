@@ -1547,4 +1547,11 @@ module.exports = [
     match: { name: '^barotrauma', repotag: '(^|/)barotrauma-server-flux', component: '^barotrauma' },
     include: hubData(['Config', 'GameData']),
   },
+  {
+    // Killing Floor 2 on runonflux/killingfloor2-server-flux.
+    // Config/ (the inis and ban list) and flux/ (mods list). No world is saved.
+    id: 'killingfloor2-data',
+    match: { name: '^killingfloor2', repotag: '(^|/)killingfloor2-server-flux', component: '^killingfloor2' },
+    include: hubData(['Config']),
+  },
 ];
