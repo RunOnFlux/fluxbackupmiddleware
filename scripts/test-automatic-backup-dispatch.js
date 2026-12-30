@@ -97,6 +97,10 @@ async function main() {
   assert.strictEqual(ase.length, 1, 'no node was asked before the primary');
   assert.strictEqual(ase[0].onPrimary, true);
   assert(ase[0].node.includes('10-0-0-1'), ase[0].node);
+  const withSecondary = await testOneLocationGoesToThePrimary(
+    'arksurvivalevolved1790000000000', 'arksurvivalevolved', 'runonflux/ase-server-flux:latest', '10.0.0.2:16127',
+  );
+  assert.deepStrictEqual(withSecondary.map((attempt) => attempt.onPrimary), [false, false, false], 'a secondary that fails keeps the last attempt');
   const zomboid = await testOneLocationGoesToThePrimary('projectzomboid1790000000000', 'projectzomboid', 'danixu86/project-zomboid-dedicated-server:latest');
   assert.deepStrictEqual(zomboid, [], 'a profile that is not safe there never reaches the primary');
 
