@@ -76,6 +76,18 @@ const CASES = [
       'Cluster_1',
     ],
   },
+  {
+    id: 'corekeeper-data',
+    component: 'corekeepercorekeeper',
+    repotag: 'runonflux/corekeeper-server-flux',
+    volume: { '': [dir('flux', 6000), dir('DedicatedServer'), dir('Mods'), dir('Mods.disabled')], flux: FLUX },
+    sources: [
+      'flux/state.json',
+      'DedicatedServer',
+      'Mods',
+      'Mods.disabled',
+    ],
+  },
 ];
 
 async function main() {

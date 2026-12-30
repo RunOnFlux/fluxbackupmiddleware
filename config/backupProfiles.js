@@ -1470,4 +1470,11 @@ module.exports = [
     match: { name: '^dontstarvetogether', repotag: '(^|/)dst-server-flux', component: '^dontstarvetogether' },
     include: hubData(['Cluster_1']),
   },
+  {
+    // Core Keeper on runonflux/corekeeper-server-flux.
+    // DedicatedServer (worlds and settings), the installed mods and flux/settings.
+    id: 'corekeeper-data',
+    match: { name: '^corekeeper', repotag: '(^|/)corekeeper-server-flux', component: '^corekeeper' },
+    include: hubData(['DedicatedServer']),
+  },
 ];
