@@ -5,7 +5,8 @@
  * A version of a template's own image needs no rule: see
  * matchesMarketplaceApp. A rule is for another image, or for a product that has
  * no template. The app must be named as the hub names it (product followed by a
- * millisecond timestamp) and run exactly these images, in this order, at any tag.
+ * millisecond timestamp) and run exactly these images, in this order, at any tag
+ * unless the rule names one.
  */
 module.exports = [
   // WordPress is not in the marketplace: it has its own plans API.
@@ -29,7 +30,7 @@ module.exports = [
   { product: 'palworld', repositories: ['thijsvanloef/palworld-server-docker'] },
   { product: 'projectzomboid', repositories: ['danixu86/project-zomboid-dedicated-server'] },
   { product: 'vrising', repositories: ['trueosiris/vrising'] },
-  { product: 'garrysmod', repositories: ['ich777/steamcmd'] },
-  { product: 'corekeeper', repositories: ['ich777/steamcmd'] },
-  { product: 'unturned', repositories: ['ich777/steamcmd'] },
+  { product: 'garrysmod', repositories: ['ich777/steamcmd:garrysmod'] },
+  { product: 'corekeeper', repositories: ['ich777/steamcmd:corekeeper'] },
+  { product: 'unturned', repositories: ['ich777/steamcmd:unturned'] },
 ];

@@ -1302,9 +1302,8 @@ async function syncSyncthingApps() {
     let insertFailures = 0;
     for (let i = 0; i < newAppsToAdd.length; i += 1) {
       const app = newAppsToAdd[i];
-      const isMarketplace = marketplaceClassificationAvailable
-        ? Number(marketplaceService.matchesMarketplaceApp(app, marketplaceTemplates))
-        : null;
+      const matches = marketplaceService.matchesMarketplaceApp(app, marketplaceTemplates);
+      const isMarketplace = marketplaceClassificationAvailable || matches ? Number(matches) : null;
       try {
         const result = await upsertAutomaticBackupApp(dbCli, app, isMarketplace);
         if (result.affectedRows === 1) {
@@ -1321,32 +1320,32 @@ async function syncSyncthingApps() {
 
     let classifiedExistingApps = 0;
     let classificationFailures = 0;
-    if (marketplaceClassificationAvailable) {
-      for (let i = 0; i < syncthingApps.length; i += 1) {
-        const app = syncthingApps[i];
-        const existingApp = existingAppsByName.get(normalizeAppName(app.appName));
-        if (existingApp) {
-          const matchesMarketplace = marketplaceService.matchesMarketplaceApp(
-            app,
-            marketplaceTemplates,
-          );
-          const isMarketplace = marketplaceService.getMarketplaceClassificationUpdate(
-            existingApp.is_marketplace,
-            matchesMarketplace,
-          );
-          if (isMarketplace !== null) {
-            try {
-              await dbCli.execute(
-                `UPDATE automatic_backups SET is_marketplace = ?
-                 WHERE appname = ? AND (is_marketplace IS NULL OR is_marketplace = 0)`,
-                [isMarketplace, app.appName],
-              );
-              classifiedExistingApps += 1;
-              log.info(`Classified existing app ${app.appName} as marketplace=${Boolean(isMarketplace)}`);
-            } catch (error) {
-              classificationFailures += 1;
-              log.error(`Failed to classify Syncthing app ${app.appName}; continuing: ${getErrorMessage(error)}`);
-            }
+    for (let i = 0; i < syncthingApps.length; i += 1) {
+      const app = syncthingApps[i];
+      const existingApp = existingAppsByName.get(normalizeAppName(app.appName));
+      if (existingApp) {
+        const matchesMarketplace = marketplaceService.matchesMarketplaceApp(
+          app,
+          marketplaceTemplates,
+        );
+        // Without the catalogue, only a match says anything about the app.
+        if (!marketplaceClassificationAvailable && !matchesMarketplace) continue; // eslint-disable-line no-continue
+        const isMarketplace = marketplaceService.getMarketplaceClassificationUpdate(
+          existingApp.is_marketplace,
+          matchesMarketplace,
+        );
+        if (isMarketplace !== null) {
+          try {
+            await dbCli.execute(
+              `UPDATE automatic_backups SET is_marketplace = ?
+               WHERE appname = ? AND (is_marketplace IS NULL OR is_marketplace = 0)`,
+              [isMarketplace, app.appName],
+            );
+            classifiedExistingApps += 1;
+            log.info(`Classified existing app ${app.appName} as marketplace=${Boolean(isMarketplace)}`);
+          } catch (error) {
+            classificationFailures += 1;
+            log.error(`Failed to classify Syncthing app ${app.appName}; continuing: ${getErrorMessage(error)}`);
           }
         }
       }

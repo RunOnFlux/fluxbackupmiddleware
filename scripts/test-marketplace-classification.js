@@ -76,6 +76,9 @@ assert.strictEqual(daily(
 ), true);
 assert.strictEqual(daily('wordpress1691169388403', 'runonflux/wp-nginx:latest'), false);
 assert.strictEqual(daily('terraria1792091497136', 'ghcr.io/pryaxis/tshock:6'), true);
+// An image that serves several games is matched with its tag.
+assert.strictEqual(daily('unturned1792091497136', 'ich777/steamcmd:unturned'), true);
+assert.strictEqual(daily('unturned1792091497136', 'ich777/steamcmd:latest'), false);
 assert.strictEqual(daily('valheim1791000000000', 'lloesche/valheim-server'), true);
 assert.strictEqual(daily('myvalheim', 'lloesche/valheim-server'), false);
 // A product name that ends in a digit keeps it: the timestamp is 13 digits.

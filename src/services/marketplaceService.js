@@ -46,8 +46,12 @@ function repositoryOf(repotag) {
 }
 
 function runsRepositories(repotags, repositories) {
+  // A repository written with a tag means that tag only: one image can serve
+  // several games, told apart by it.
   return repositories.length === repotags.length
-    && repositories.every((repository, index) => repository === repositoryOf(repotags[index]));
+    && repositories.every((repository, index) => (repository === repositoryOf(repository)
+      ? repository === repositoryOf(repotags[index])
+      : repository === repotags[index]));
 }
 
 /**

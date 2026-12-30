@@ -53,6 +53,61 @@ async function testIdempotentUpsert() {
   assert(capturedParams[3] >= startedAt && capturedParams[3] <= Date.now());
 }
 
+async function testRulesWithoutCatalogue() {
+  const originalDiscover = fluxOS.discoverAppsWithSyncthing;
+  const originalGetTemplates = marketplaceService.getMarketplaceTemplates;
+  const originalLogInfo = log.info;
+  const originalLogWarn = log.warn;
+  const inserted = {};
+  const classified = [];
+  const listed = (appName) => ({
+    appName, componentNames: ['terraria'], repotags: ['ghcr.io/pryaxis/tshock:6'],
+  });
+  const other = (appName) => ({ appName, componentNames: ['a'], repotags: ['repo:a'] });
+  const database = {
+    async execute(sql, params = []) {
+      if (sql.includes('SELECT appname, components')) {
+        return ['terraria1792091497136', 'other-existing']
+          .map((appname) => ({ appname, components: '["terraria"]', is_marketplace: null }));
+      }
+      if (sql.includes('INSERT INTO automatic_backups')) {
+        [, , inserted[params[0]]] = params;
+        return { affectedRows: 1 };
+      }
+      if (sql.includes('SET is_marketplace')) classified.push(params[1]);
+      return sql.includes('SELECT') ? [] : { affectedRows: 1 };
+    },
+  };
+
+  try {
+    testHooks.setDatabaseForTests(database);
+    fluxOS.discoverAppsWithSyncthing = async () => ({
+      apps: [
+        listed('terraria1792091497136'), other('other-existing'),
+        listed('terraria1795000000000'), other('other-new'),
+      ],
+      cacheUpdates: [],
+      currentEnterpriseAppNames: [],
+      unresolvedEnterpriseAppNames: new Set(),
+    });
+    marketplaceService.getMarketplaceTemplates = async () => null;
+    log.info = () => {};
+    log.warn = () => {};
+
+    await backupService.syncSyncthingApps();
+
+    assert.deepStrictEqual(classified, ['terraria1792091497136']);
+    assert.strictEqual(inserted.terraria1795000000000, 1);
+    assert.strictEqual(inserted['other-new'], null);
+  } finally {
+    testHooks.setDatabaseForTests(null);
+    fluxOS.discoverAppsWithSyncthing = originalDiscover;
+    marketplaceService.getMarketplaceTemplates = originalGetTemplates;
+    log.info = originalLogInfo;
+    log.warn = originalLogWarn;
+  }
+}
+
 async function testPerRecordFailureIsolation() {
   const originalDiscover = fluxOS.discoverAppsWithSyncthing;
   const originalGetTemplates = marketplaceService.getMarketplaceTemplates;
@@ -262,9 +317,10 @@ Promise.all([
   testNewAppTakesTheComponentsItBacksUp(),
   testPerRecordFailureIsolation(),
   testManualSyncOverlapProtection(),
-]).then(() => testExistingAppComponentsFollowTheRules()).then(() => {
+]).then(() => testExistingAppComponentsFollowTheRules()).then(() => testRulesWithoutCatalogue()).then(() => {
   console.log('Syncthing app sync normalization and idempotency tests passed');
-}).catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+})
+  .catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
