@@ -1423,4 +1423,15 @@ module.exports = [
       },
     ],
   },
+  {
+    // tModLoader on runonflux/tmodloader-server-flux.
+    // Worlds (.wld and .twld), Mods and ModConfigs. Left out besides flux/backups:
+    // the game's own dated zips in Worlds/Backups and its .bak copies.
+    id: 'tmodloader-data',
+    match: { name: '^tmodloader', repotag: '(^|/)tmodloader-server-flux', component: '^tmodloader' },
+    include: [
+      { path: 'Worlds', children: true, excludeChildren: /^Backups$|\.(wld|twld)\.bak\d*$|\.sync-conflict-|^\.syncthing\..*\.tmp$/i },
+      ...hubData(['Worlds'], ['Worlds']),
+    ],
+  },
 ];

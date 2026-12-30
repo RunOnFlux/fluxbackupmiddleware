@@ -18,6 +18,19 @@ const FLUX = [
 // id, the marketplace component, the image, the volume (folder -> entries) and
 // what the archive takes from it, relative to appdata.
 const CASES = [
+  {
+    id: 'tmodloader-data',
+    component: 'tmodloadertmodloader',
+    repotag: 'runonflux/tmodloader-server-flux',
+    volume: { '': [dir('flux', 6000), dir('Worlds'), dir('Mods'), file('banlist.txt')], flux: FLUX, Worlds: [file('a.wld'), file('a.twld'), file('a.wld.bak'), file('a.twld.bak2'), dir('Backups')] },
+    sources: [
+      'flux/state.json',
+      'Worlds/a.wld',
+      'Worlds/a.twld',
+      'Mods',
+      'banlist.txt',
+    ],
+  },
 ];
 
 async function main() {
