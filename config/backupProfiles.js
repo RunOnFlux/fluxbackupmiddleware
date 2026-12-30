@@ -107,7 +107,9 @@
  * for a quiet moment (`primaryQuiet: false` skips the wait). It proves the
  * archive is the volume at one instant, not that the game had finished a save
  * of several files then; a write that leaves size and time alone (a
- * memory-mapped file) is not seen.
+ * memory-mapped file) is not seen. The wait compares the node's file times
+ * with this server's clock: a node 10 s or more off gets no wait, while the
+ * before and after comparison does not depend on either clock.
  *
  * `restoreClear` (a profile option, [{ folder, name }]): what a restore of
  * this profile's archive removes besides the entries it replaces, in each
