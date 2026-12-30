@@ -625,16 +625,19 @@ const MINECRAFT_JAVA_INSTALL = new RegExp([
  * a dozen of them. These profiles take everything else, so that a file nobody
  * listed here is kept, not lost.
  *
- * NEVER_KEPT is what flux/ holds besides those: transfers, scratch folders and
- * logs, and the requests the panel leaves for the next start (a restore, a new
- * world), which restored later would be carried out again.
+ * Also left out of flux/: transfers, scratch folders, logs, and everything that
+ * waits for the next start (a restore, a new world, a panel edit not applied
+ * yet). The images' own backups hold none of these and their restores drop
+ * them: restored later, they would be carried out over the restored data. Their
+ * quarantine folders are kept: what is in them may be the only copy.
  */
 const NEVER_KEPT = '\\.flux-|.*\\.part$|.*\\.tmp$|.*\\.sync-conflict-|\\.syncthing\\..*\\.tmp$|~syncthing~.*\\.tmp$';
 const FLUX_SCRATCH = new RegExp([
   // transfers, scratch folders and the image's own backups
-  '^(backups|uploads|exports|tmp|logs|corrupt|unsaved-worlds|load-pending)$',
-  // requests for the next start
+  '^(backups|uploads|exports|tmp|logs|load-pending|plugins-pending)$',
+  // what waits for the next start
   '^(restore-request(\\.json)?|restore-pending\\.json|restore\\.json|load-pending\\.json|new-world\\.json)$',
+  '^(plugin-ops\\.json|pending\\.json|settings-pending\\.json|admins-pending\\.json|prospect-choice\\.json)$',
   // update bookkeeping and logs
   '^(update-target\\.json|update-failed\\.json|flux\\.log(\\.1)?|current\\.log|gslt-refused)$',
   `^(${NEVER_KEPT})`,

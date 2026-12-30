@@ -14,6 +14,10 @@ const dir = (name, size = 100) => ({
 const FLUX = [
   file('state.json'), dir('backups', 5000), dir('uploads'), file('restore-pending.json'),
   file('new-world.json'), dir('.flux-restore-x'), file('flux.log'),
+  file('plugin-ops.json'), dir('plugins-pending'), file('pending.json'), file('settings-pending.json'),
+  file('admins-pending.json'), file('prospect-choice.json'),
+  // quarantined by an image: kept
+  dir('corrupt'), dir('unsaved-worlds'),
 ];
 
 // id, the marketplace component, the image, the volume (folder -> entries) and
@@ -26,6 +30,8 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('Worlds'), dir('Mods'), file('banlist.txt')], flux: FLUX, Worlds: [file('a.wld'), file('a.twld'), file('a.wld.bak'), file('a.twld.bak2'), dir('Backups')] },
     sources: [
       'flux/state.json',
+      'flux/corrupt',
+      'flux/unsaved-worlds',
       'Worlds/a.wld',
       'Worlds/a.twld',
       'Mods',
@@ -39,6 +45,8 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('PlayerData'), dir('Config'), dir('Lists'), dir('Mods')], flux: FLUX },
     sources: [
       'flux/state.json',
+      'flux/corrupt',
+      'flux/unsaved-worlds',
       'PlayerData',
       'Config',
       'Lists',
@@ -52,6 +60,8 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('userdata')], flux: FLUX },
     sources: [
       'flux/state.json',
+      'flux/corrupt',
+      'flux/unsaved-worlds',
       'userdata',
     ],
   },
@@ -62,6 +72,8 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('Cluster_1')], flux: FLUX },
     sources: [
       'flux/state.json',
+      'flux/corrupt',
+      'flux/unsaved-worlds',
       'Cluster_1',
     ],
   },
@@ -72,6 +84,8 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('DedicatedServer'), dir('Mods'), dir('Mods.disabled')], flux: FLUX },
     sources: [
       'flux/state.json',
+      'flux/corrupt',
+      'flux/unsaved-worlds',
       'DedicatedServer',
       'Mods',
       'Mods.disabled',
@@ -84,6 +98,8 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('cfg'), dir('css'), file('banned_user.cfg')], flux: FLUX },
     sources: [
       'flux/state.json',
+      'flux/corrupt',
+      'flux/unsaved-worlds',
       'cfg',
       'css',
       'banned_user.cfg',
@@ -96,6 +112,8 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('Euro Truck Simulator 2')], flux: FLUX },
     sources: [
       'flux/state.json',
+      'flux/corrupt',
+      'flux/unsaved-worlds',
       'Euro Truck Simulator 2',
     ],
   },
@@ -108,6 +126,8 @@ const CASES = [
     },
     sources: [
       'flux/state.json',
+      'flux/corrupt',
+      'flux/unsaved-worlds',
       'SaveGames/Server/Worlds/Cascade',
       'SaveGames/Server/Sandbox',
       'SaveGames/Server/Admin.ini',
@@ -120,6 +140,8 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('Resources'), file('ServerConfig.toml')], flux: FLUX },
     sources: [
       'flux/state.json',
+      'flux/corrupt',
+      'flux/unsaved-worlds',
       'Resources',
       'ServerConfig.toml',
     ],
@@ -131,6 +153,8 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('Default')], flux: FLUX },
     sources: [
       'flux/state.json',
+      'flux/corrupt',
+      'flux/unsaved-worlds',
       'Default',
     ],
   },
@@ -141,6 +165,8 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('persistent')], flux: FLUX },
     sources: [
       'flux/state.json',
+      'flux/corrupt',
+      'flux/unsaved-worlds',
       'persistent',
     ],
   },
@@ -151,6 +177,8 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('saves'), file('config.cfg')], flux: FLUX },
     sources: [
       'flux/state.json',
+      'flux/corrupt',
+      'flux/unsaved-worlds',
       'saves',
       'config.cfg',
     ],
@@ -162,6 +190,8 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('Config'), dir('Mods'), dir('GameData')], flux: FLUX },
     sources: [
       'flux/state.json',
+      'flux/corrupt',
+      'flux/unsaved-worlds',
       'Config',
       'Mods',
       'GameData',
@@ -174,6 +204,8 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('Config')], flux: FLUX },
     sources: [
       'flux/state.json',
+      'flux/corrupt',
+      'flux/unsaved-worlds',
       'Config',
     ],
   },
@@ -250,13 +282,13 @@ async function main() {
     assert.strictEqual(flux.required, id !== 'unturned-data', `${id} flux/ required`);
   });
   // A log that grew while the archive was written does not send it back to the full backup.
-  const logs = { 'truckersim-data': 'server.log.txt' };
-  Object.entries(logs).forEach(([id, name]) => {
+  const logs = { 'truckersim-data': ['Euro Truck Simulator 2', 'server.log.txt'] };
+  Object.entries(logs).forEach(([id, [home, name]]) => {
     const { component } = CASES.find((item) => item.id === id);
     const found = backupProfiles.profileForComponent({
       appname: 'x1', component, repotag: null, componentCount: 1,
     });
-    const listing = (size) => ({ '': [{ ...dir('home'), children: [file(name, size)] }] });
+    const listing = (size) => ({ '': [{ ...dir(home), children: [file(name, size)] }] });
     assert.strictEqual(backupProfiles.sameListings(listing(10), listing(20), found.ignoreChanges), true, `${id} ${name}`);
   });
   console.log(`Hub data profile tests passed (${CASES.length} games)`);
