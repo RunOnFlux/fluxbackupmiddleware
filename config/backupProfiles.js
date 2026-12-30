@@ -1511,4 +1511,12 @@ module.exports = [
     match: { name: '^teamfortress2', repotag: '(^|/)tf2-server-flux', component: '^teamfortress2' },
     include: hubData(['custom', 'addons', 'cfg-sourcemod']),
   },
+  {
+    // BeamMP on runonflux/beammp-server-flux.
+    // ServerConfig.toml, Resources (the owner's client mods and plugins, which the
+    // image's own backups do not hold) and flux/.
+    id: 'beammp-data',
+    match: { name: '^beammp', repotag: '(^|/)beammp-server-flux', component: '^beammp' },
+    include: hubData(['Resources']),
+  },
 ];

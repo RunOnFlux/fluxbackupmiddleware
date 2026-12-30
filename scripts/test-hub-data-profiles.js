@@ -135,6 +135,17 @@ const CASES = [
       'banned_ip.cfg',
     ],
   },
+  {
+    id: 'beammp-data',
+    component: 'beammpbeammp',
+    repotag: 'runonflux/beammp-server-flux',
+    volume: { '': [dir('flux', 6000), dir('Resources'), file('ServerConfig.toml')], flux: FLUX },
+    sources: [
+      'flux/state.json',
+      'Resources',
+      'ServerConfig.toml',
+    ],
+  },
 ];
 
 async function main() {
