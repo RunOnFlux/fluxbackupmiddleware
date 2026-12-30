@@ -156,6 +156,16 @@ const CASES = [
       'Default',
     ],
   },
+  {
+    id: 'foundry-data',
+    component: 'foundryfoundry',
+    repotag: 'runonflux/foundry-server-flux',
+    volume: { '': [dir('flux', 6000), dir('persistent')], flux: FLUX },
+    sources: [
+      'flux/state.json',
+      'persistent',
+    ],
+  },
 ];
 
 async function main() {

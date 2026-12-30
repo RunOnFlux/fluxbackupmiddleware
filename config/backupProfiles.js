@@ -1526,4 +1526,11 @@ module.exports = [
     match: { name: '^unturned', repotag: '(^|/)unturned-server-flux', component: '^unturned' },
     include: hubData(['Default']),
   },
+  {
+    // Foundry on runonflux/foundry-server-flux.
+    // persistent/ (the worlds, each folder whole) and flux/settings and branch.
+    id: 'foundry-data',
+    match: { name: '^foundry', repotag: '(^|/)foundry-server-flux', component: '^foundry' },
+    include: hubData(['persistent']),
+  },
 ];
