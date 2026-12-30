@@ -1,3 +1,4 @@
+/* eslint-disable no-await-in-loop */
 const assert = require('assert');
 const backupProfiles = require('../src/services/utils/backupProfiles');
 
@@ -48,7 +49,9 @@ const CASES = [
     id: 'theisle-data',
     component: 'theisletheisle',
     repotag: 'runonflux/theisle-server-flux',
-    volume: { '': [dir('flux', 6000), dir('Saved')], flux: FLUX, Saved: [dir('PlayerData'), dir('Config'), dir('Logs'), dir('Demos'), dir('Crashes')], 'flux/backups': [file('20260101-000000-theisle.tar.gz'), file('20260102-000000-theisle.tar.gz')] },
+    volume: {
+      '': [dir('flux', 6000), dir('Saved')], flux: FLUX, Saved: [dir('PlayerData'), dir('Config'), dir('Logs'), dir('Demos'), dir('Crashes')], 'flux/backups': [file('20260101-000000-theisle.tar.gz'), file('20260102-000000-theisle.tar.gz')],
+    },
     sources: [
       'flux/state.json',
       'Saved/PlayerData',
@@ -114,7 +117,9 @@ const CASES = [
     id: 'abioticfactor-data',
     component: 'abioticfactorabioticfactor',
     repotag: 'runonflux/abioticfactor-server-flux',
-    volume: { '': [dir('flux', 6000), dir('SaveGames')], flux: FLUX, SaveGames: [dir('Server')], 'SaveGames/Server': [dir('Worlds'), dir('Sandbox'), file('Admin.ini'), dir('Backups')] },
+    volume: {
+      '': [dir('flux', 6000), dir('SaveGames')], flux: FLUX, SaveGames: [dir('Server')], 'SaveGames/Server': [dir('Worlds'), dir('Sandbox'), file('Admin.ini'), dir('Backups')],
+    },
     sources: [
       'flux/state.json',
       'SaveGames/Server/Worlds',
@@ -233,6 +238,23 @@ async function main() {
     // A sync caught half-way is listed again, not archived.
     const arriving = { ...volume, '': [...volume[''], { ...file('.syncthing.save.tmp'), modifiedAt: new Date().toISOString() }] };
     assert.strictEqual((await plan(arriving)).unsettled, true, `${id} while syncing`);
+    // The same inside every folder an entry of its own lists.
+    const temp = { ...file('.syncthing.save.tmp'), modifiedAt: new Date().toISOString() };
+    const listed = byName.include.filter((entry) => entry.path && entry.path !== 'flux' && !entry.latest);
+    for (let j = 0; j < listed.length; j += 1) {
+      const { path } = listed[j];
+      if (volume[path]) {
+        const inside = { ...volume, [path]: [...volume[path], temp] };
+        assert.strictEqual((await plan(inside)).unsettled, true, `${id} while syncing ${path}`);
+      }
+    }
+    // What was asked of the next start is neither archived nor left to run after a restore.
+    const [rule] = byName.restoreClear;
+    assert.strictEqual(rule.folder, 'flux', id);
+    ['restore-request', 'restore-pending.json', 'new-world.json', 'plugin-ops.json', 'pending.json', 'admins-pending.json']
+      .forEach((name) => assert(rule.name.test(name), `${id} clears ${name}`));
+    ['state.json', 'settings.json', 'worlds-seen.json', 'mods.json']
+      .forEach((name) => assert(!rule.name.test(name), `${id} keeps ${name}`));
   }
   console.log(`Hub data profile tests passed (${CASES.length} games)`);
 }
