@@ -177,6 +177,18 @@ const CASES = [
       'config.cfg',
     ],
   },
+  {
+    id: 'barotrauma-data',
+    component: 'barotraumabarotrauma',
+    repotag: 'runonflux/barotrauma-server-flux',
+    volume: { '': [dir('flux', 6000), dir('Config'), dir('Mods'), dir('GameData')], flux: FLUX },
+    sources: [
+      'flux/state.json',
+      'Config',
+      'Mods',
+      'GameData',
+    ],
+  },
 ];
 
 async function main() {

@@ -1540,4 +1540,11 @@ module.exports = [
     match: { name: '^theforest', repotag: '(^|/)theforest-server-flux', component: '^theforest' },
     include: hubData(['saves', 'config.cfg']),
   },
+  {
+    // Barotrauma on runonflux/barotrauma-server-flux.
+    // Config, the local Mods and the campaigns (GameData).
+    id: 'barotrauma-data',
+    match: { name: '^barotrauma', repotag: '(^|/)barotrauma-server-flux', component: '^barotrauma' },
+    include: hubData(['Config', 'GameData']),
+  },
 ];
