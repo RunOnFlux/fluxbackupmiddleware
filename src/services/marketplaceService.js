@@ -1,5 +1,6 @@
 const axios = require('axios');
 const config = require('../../config/default');
+const dailyBackupApps = require('../../config/dailyBackupApps');
 const log = require('../lib/log');
 const { httpsAgent } = require('./utils/nodeAuthentication');
 
@@ -24,6 +25,7 @@ function extractMarketplaceTemplates(response) {
       && Array.isArray(app.compose)
       && app.compose.length > 0)
     .map((app) => ({
+      name: app.name || '',
       repotags: app.compose.map((component) => component?.repotag || ''),
     }))
     .filter((template) => template.repotags.every(Boolean));
@@ -36,6 +38,41 @@ function matchesMarketplaceRepotags(repotags, marketplaceTemplates) {
   return marketplaceTemplates.some((template) => (
     template.repotags.length === repotags.length
     && template.repotags.every((repotag, index) => repotag === repotags[index])
+  ));
+}
+
+function repositoryOf(repotag) {
+  return String(repotag || '').split('@')[0].replace(/:[^/:]*$/, '');
+}
+
+function runsRepositories(repotags, repositories) {
+  // A repository written with a tag means that tag only: one image can serve
+  // several games, told apart by it.
+  return repositories.length === repotags.length
+    && repositories.every((repository, index) => (repository === repositoryOf(repository)
+      ? repository === repositoryOf(repotags[index])
+      : repository === String(repotags[index]).split('@')[0]));
+}
+
+/**
+ * Whether a deployed app is one that is backed up daily. Its images match a
+ * template exactly, or it is named after a product the way the hub names a
+ * deployment and runs that product's images at another tag (a pinned game
+ * version, another Java runtime) or one of the images in dailyBackupApps.
+ */
+function matchesMarketplaceApp(app, marketplaceTemplates, rules = dailyBackupApps) {
+  const { appName, repotags } = app || {};
+  if (matchesMarketplaceRepotags(repotags, marketplaceTemplates)) return true;
+  if (!Array.isArray(repotags) || repotags.length === 0) return false;
+
+  const product = String(appName || '').toLowerCase().match(/^([a-z0-9]+?)\d{13}$/)?.[1];
+  if (!product) return false;
+
+  return (marketplaceTemplates || []).some((template) => (
+    String(template.name || '').toLowerCase() === product
+    && runsRepositories(repotags, template.repotags.map(repositoryOf))
+  )) || rules.some((rule) => (
+    rule.product === product && runsRepositories(repotags, rule.repositories)
   ));
 }
 
@@ -81,6 +118,7 @@ function resetMarketplaceCache() {
 module.exports = {
   extractMarketplaceTemplates,
   matchesMarketplaceRepotags,
+  matchesMarketplaceApp,
   getMarketplaceClassificationUpdate,
   getMarketplaceTemplates,
   resetMarketplaceCache,
