@@ -44,6 +44,18 @@ const CASES = [
       'Mods',
     ],
   },
+  {
+    id: 'theisle-data',
+    component: 'theisletheisle',
+    repotag: 'runonflux/theisle-server-flux',
+    volume: { '': [dir('flux', 6000), dir('Saved')], flux: FLUX, Saved: [dir('PlayerData'), dir('Config'), dir('Logs'), dir('Demos'), dir('Crashes')], 'flux/backups': [file('20260101-000000-theisle.tar.gz'), file('20260102-000000-theisle.tar.gz')] },
+    sources: [
+      'flux/state.json',
+      'Saved/PlayerData',
+      'Saved/Config',
+      'flux/backups/20260102-000000-theisle.tar.gz',
+    ],
+  },
 ];
 
 async function main() {

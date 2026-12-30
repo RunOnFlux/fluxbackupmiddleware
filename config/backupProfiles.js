@@ -1441,4 +1441,18 @@ module.exports = [
     match: { name: '^icarus', repotag: '(^|/)icarus-server-flux', component: '^icarus' },
     include: hubData(['PlayerData', 'Config']),
   },
+  {
+    // The Isle on runonflux/theisle-server-flux.
+    // The volume is the game's Saved folder, under Saved/. Logs, Demos and Crashes
+    // are left out. The database is SQLite in WAL mode, and the standby's copy and
+    // its WAL arrive on their own, so the image's newest backup, taken from one
+    // copy, goes too.
+    id: 'theisle-data',
+    match: { name: '^theisle', repotag: '(^|/)theisle-server-flux', component: '^theisle' },
+    include: [
+      { path: 'Saved', required: true, children: true, excludeChildren: /^(Logs|Demos|Crashes)$|\.sync-conflict-|^\.syncthing\..*\.tmp$/i },
+      { path: 'flux/backups', latest: { name: /^\d{8}-\d{6}-theisle(-[a-z-]+)?\.tar\.gz$/, settledMs: 5 * 60 * 1000 } },
+      ...hubData(['Saved'], ['Saved']),
+    ],
+  },
 ];

@@ -1880,7 +1880,6 @@ async function main() {
     const withoutProfile = [
       ['factorio', 'factoriotools/factorio:stable'], ['unturnedunturned', 'runonflux/unturned-server-flux:1.2.2'],
       ['dontstarvetogetherdontstarvetogether', 'runonflux/dst-server-flux:1.0.1'], ['corekeepercorekeeper', 'runonflux/corekeeper-server-flux:1.0.4'],
-      ['theisletheisle', 'runonflux/theisle-server-flux:1.1.2'],
       ['eurotrucksimulator2eurotrucksimulator2', 'runonflux/truckersim-server-flux:1.0.5'], ['americantrucksimulatoramericantrucksimulator', 'runonflux/truckersim-server-flux:1.0.5'],
       ['teamfortress2teamfortress2', 'runonflux/tf2-server-flux:1.0.2'], ['vintagestoryvintagestory', 'runonflux/vintagestory-server-flux:1.0.3'],
       ['beammpbeammp', 'runonflux/beammp-server-flux:1.0.3'], ['armareforgerarmareforger', 'runonflux/arma-reforger:latest'],
