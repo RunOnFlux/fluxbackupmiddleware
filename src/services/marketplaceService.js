@@ -51,7 +51,7 @@ function runsRepositories(repotags, repositories) {
   return repositories.length === repotags.length
     && repositories.every((repository, index) => (repository === repositoryOf(repository)
       ? repository === repositoryOf(repotags[index])
-      : repository === repotags[index]));
+      : repository === String(repotags[index]).split('@')[0]));
 }
 
 /**
