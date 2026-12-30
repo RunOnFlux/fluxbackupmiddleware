@@ -16,7 +16,7 @@ const FLUX = [
   file('new-world.json'), dir('.flux-restore-x'), file('flux.log'),
   file('plugin-ops.json'), dir('plugins-pending'), file('pending.json'), file('settings-pending.json'),
   file('admins-pending.json'), file('prospect-choice.json'),
-  // quarantined by an image: kept
+  // quarantined by an image: archived item by item
   dir('corrupt'), dir('unsaved-worlds'),
 ];
 
@@ -30,8 +30,6 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('Worlds'), dir('Mods'), file('banlist.txt')], flux: FLUX, Worlds: [file('a.wld'), file('a.twld'), file('a.wld.bak'), file('a.twld.bak2'), dir('Backups')] },
     sources: [
       'flux/state.json',
-      'flux/corrupt',
-      'flux/unsaved-worlds',
       'Worlds/a.wld',
       'Worlds/a.twld',
       'Mods',
@@ -45,8 +43,6 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('PlayerData'), dir('Config'), dir('Lists'), dir('Mods')], flux: FLUX },
     sources: [
       'flux/state.json',
-      'flux/corrupt',
-      'flux/unsaved-worlds',
       'PlayerData',
       'Config',
       'Lists',
@@ -60,8 +56,6 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('userdata')], flux: FLUX },
     sources: [
       'flux/state.json',
-      'flux/corrupt',
-      'flux/unsaved-worlds',
       'userdata',
     ],
   },
@@ -72,8 +66,6 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('Cluster_1')], flux: FLUX },
     sources: [
       'flux/state.json',
-      'flux/corrupt',
-      'flux/unsaved-worlds',
       'Cluster_1',
     ],
   },
@@ -84,8 +76,6 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('DedicatedServer'), dir('Mods'), dir('Mods.disabled')], flux: FLUX },
     sources: [
       'flux/state.json',
-      'flux/corrupt',
-      'flux/unsaved-worlds',
       'DedicatedServer',
       'Mods',
       'Mods.disabled',
@@ -98,8 +88,6 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('cfg'), dir('css'), file('banned_user.cfg')], flux: FLUX },
     sources: [
       'flux/state.json',
-      'flux/corrupt',
-      'flux/unsaved-worlds',
       'cfg',
       'css',
       'banned_user.cfg',
@@ -112,8 +100,6 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('Euro Truck Simulator 2')], flux: FLUX },
     sources: [
       'flux/state.json',
-      'flux/corrupt',
-      'flux/unsaved-worlds',
       'Euro Truck Simulator 2',
     ],
   },
@@ -126,8 +112,6 @@ const CASES = [
     },
     sources: [
       'flux/state.json',
-      'flux/corrupt',
-      'flux/unsaved-worlds',
       'SaveGames/Server/Worlds/Cascade',
       'SaveGames/Server/Sandbox',
       'SaveGames/Server/Admin.ini',
@@ -140,8 +124,6 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('Resources'), file('ServerConfig.toml')], flux: FLUX },
     sources: [
       'flux/state.json',
-      'flux/corrupt',
-      'flux/unsaved-worlds',
       'Resources',
       'ServerConfig.toml',
     ],
@@ -153,8 +135,6 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('Default')], flux: FLUX },
     sources: [
       'flux/state.json',
-      'flux/corrupt',
-      'flux/unsaved-worlds',
       'Default',
     ],
   },
@@ -165,8 +145,6 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('persistent')], flux: FLUX },
     sources: [
       'flux/state.json',
-      'flux/corrupt',
-      'flux/unsaved-worlds',
       'persistent',
     ],
   },
@@ -177,8 +155,6 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('saves'), file('config.cfg')], flux: FLUX },
     sources: [
       'flux/state.json',
-      'flux/corrupt',
-      'flux/unsaved-worlds',
       'saves',
       'config.cfg',
     ],
@@ -190,8 +166,6 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('Config'), dir('Mods'), dir('GameData')], flux: FLUX },
     sources: [
       'flux/state.json',
-      'flux/corrupt',
-      'flux/unsaved-worlds',
       'Config',
       'Mods',
       'GameData',
@@ -204,8 +178,6 @@ const CASES = [
     volume: { '': [dir('flux', 6000), dir('Config')], flux: FLUX },
     sources: [
       'flux/state.json',
-      'flux/corrupt',
-      'flux/unsaved-worlds',
       'Config',
     ],
   },
@@ -291,6 +263,22 @@ async function main() {
     const listing = (size) => ({ '': [{ ...dir(home), children: [file(name, size)] }] });
     assert.strictEqual(backupProfiles.sameListings(listing(10), listing(20), found.ignoreChanges), true, `${id} ${name}`);
   });
+  // What an image quarantined goes in item by item, however many there are, so a
+  // restore leaves what was quarantined after the backup where it is.
+  const many = Array.from({ length: 25 }, (_, n) => dir(`World-${n}`));
+  const abiotic = CASES.find((item) => item.id === 'abioticfactor-data');
+  const quarantine = backupProfiles.profileForComponent({
+    appname: 'x1', component: abiotic.component, repotag: null, componentCount: 1,
+  });
+  const held = { ...abiotic.volume, 'flux/unsaved-worlds': many, 'flux/corrupt': [file('a.json')] };
+  const planned = backupProfiles.planProfiledArchive(
+    quarantine,
+    await backupProfiles.collectProfileListings(quarantine, async (folder) => held[folder] || null),
+  );
+  assert.strictEqual(planned.fits, true, planned.reason);
+  assert(planned.sources.includes('appdata/flux/unsaved-worlds/World-24'));
+  assert(planned.sources.includes('appdata/flux/corrupt/a.json'));
+  assert(!planned.sources.includes('appdata/flux/unsaved-worlds'));
   console.log(`Hub data profile tests passed (${CASES.length} games)`);
 }
 

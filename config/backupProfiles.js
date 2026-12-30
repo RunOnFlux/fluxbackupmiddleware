@@ -627,14 +627,15 @@ const MINECRAFT_JAVA_INSTALL = new RegExp([
  *
  * Also left out of flux/: transfers, scratch folders, logs, and everything that
  * waits for the next start (a restore, a new world, a panel edit not applied
- * yet). The images' own backups hold none of these and their restores drop
- * them: restored later, they would be carried out over the restored data. Their
- * quarantine folders are kept: what is in them may be the only copy.
+ * yet). The images' own backups hold none of these: restored later, they would
+ * be carried out over the restored data.
  */
 const NEVER_KEPT = '\\.flux-|.*\\.part$|.*\\.tmp$|.*\\.sync-conflict-|\\.syncthing\\..*\\.tmp$|~syncthing~.*\\.tmp$';
 const FLUX_SCRATCH = new RegExp([
   // transfers, scratch folders and the image's own backups
   '^(backups|uploads|exports|tmp|logs|load-pending|plugins-pending)$',
+  // QUARANTINE, which has entries of its own
+  '^(corrupt|unsaved-worlds)$',
   // what waits for the next start
   '^(restore-request(\\.json)?|restore-pending\\.json|restore\\.json|load-pending\\.json|new-world\\.json)$',
   '^(plugin-ops\\.json|pending\\.json|settings-pending\\.json|admins-pending\\.json|prospect-choice\\.json)$',
@@ -642,6 +643,15 @@ const FLUX_SCRATCH = new RegExp([
   '^(update-target\\.json|update-failed\\.json|flux\\.log(\\.1)?|current\\.log|gslt-refused)$',
   `^(${NEVER_KEPT})`,
 ].join('|'), 'i');
+
+/**
+ * Where an image moves a save it cannot load, which may be the only copy of it.
+ * Each thing in them is archived on its own: a restore replaces what it holds
+ * and leaves what was moved there since.
+ */
+const QUARANTINE = ['flux/corrupt', 'flux/unsaved-worlds'].map((path) => ({
+  path, children: true, shallow: true, excludeChildren: new RegExp(`^(${NEVER_KEPT})`, 'i'),
+}));
 
 /**
  * A restore replaces only what the archive holds, so a request or a panel edit
@@ -691,6 +701,7 @@ function hubData(world, elsewhere = [], { requests = true } = {}) {
     {
       path: 'flux', required: requests, children: true, excludeChildren: FLUX_SCRATCH,
     },
+    ...QUARANTINE,
     {
       path: '',
       children: true,
