@@ -379,7 +379,7 @@ const MAX_DEEP_ENTRIES = 20000;
  *
  * @param {string[]} sources - planProfiledArchive's, each under appdata/
  * @param {(folder: string) => Promise<object[]|null>} list - as collectProfileListings takes
- * @returns {Promise<{complete: boolean, reason?: string, state?: string, newest?: number}>}
+ * @returns {Promise<{complete: boolean, reason?: string, state?: string, quietFor?: number}>}
  *   incomplete past the limits: nothing can then be said about the archive
  */
 async function collectDeepSnapshot(sources, list, limits = {}) {
@@ -392,7 +392,10 @@ async function collectDeepSnapshot(sources, list, limits = {}) {
   };
   const lines = [];
   const pending = [];
-  let newest = 0;
+  // How far from now the closest write is, either way: one file dated ahead
+  // says nothing about the others.
+  let quietFor = Infinity;
+  const now = Date.now();
   const add = (path, item) => {
     if (item.isDirectory && !item.isSymbolicLink) {
       lines.push(`d|${path}`);
@@ -401,7 +404,7 @@ async function collectDeepSnapshot(sources, list, limits = {}) {
     }
     const modified = Date.parse(item.modifiedAt);
     // A file with no time that can be read counts as just written.
-    newest = Math.max(newest, Number.isFinite(modified) ? modified : Date.now());
+    quietFor = Math.min(quietFor, Number.isFinite(modified) ? Math.abs(now - modified) : 0);
     lines.push(`f|${path}|${item.size}|${item.modifiedAt}`);
   };
   for (let i = 0; i < sources.length; i += 1) {
@@ -425,7 +428,7 @@ async function collectDeepSnapshot(sources, list, limits = {}) {
     if (!inside) return { complete: false, reason: `${folder} went away while it was being compared` };
     inside.forEach((item) => add(joinPath(folder, item.name), item));
   }
-  return { complete: true, state: lines.sort().join('\n'), newest };
+  return { complete: true, state: lines.sort().join('\n'), quietFor };
 }
 
 /**

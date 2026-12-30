@@ -43,7 +43,7 @@ function createDatabase({
 
 // An app with one running location has no secondary: the first two attempts fail
 // to select one, and the last goes to the primary when the profile allows it.
-async function testOneLocationGoesToThePrimary(appname, component, repotag) {
+async function testOneLocationGoesToThePrimary(appname, component, repotag, secondary = null) {
   const originals = { ...fluxOS };
   const originalSetTimeout = global.setTimeout;
   const originalNotify = discordNotifier.notifyAutomaticBackupFailure;
@@ -68,7 +68,7 @@ async function testOneLocationGoesToThePrimary(appname, component, repotag) {
     // Every run here ends in a failure: none of them may reach a real webhook.
     discordNotifier.notifyAutomaticBackupFailure = async () => true;
     fluxOS.isAppExpiredInGlobalSpecs = async () => false;
-    fluxOS.getSecondaryNodeSelection = async () => ({ node: null, reason: 'only the primary is running', diagnostics: [] });
+    fluxOS.getSecondaryNodeSelection = async () => ({ node: secondary, reason: 'only the primary is running', diagnostics: [] });
     fluxOS.getPrimaryNodeAddress = async () => '10.0.0.1:16127';
     fluxOS.getAppOwnerDetailed = async () => ({ owner: 'owner', diagnostics: [] });
     fluxOS.createBackupTaskWithTeamCredentials = async (node, name, components, a, b, profiles, options) => {

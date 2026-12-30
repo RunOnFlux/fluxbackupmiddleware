@@ -515,6 +515,10 @@ async function main() {
     deepSave.modifiedAt = new Date(Date.now() + 86400 * 1000).toISOString();
     const future = await takeOnPrimary(deepProfile);
     assert.strictEqual(future.run.status, 'completed', 'a file dated ahead does not block the profile for good');
+    tree['appdata/RSDragonwilds/Saved/Config/LinuxServer'][0].modifiedAt = new Date().toISOString();
+    const beside = await takeOnPrimary(deepProfile);
+    assert.match(beside.run.error, /written in the last 10s/, 'nor hides a file just written beside it');
+    tree['appdata/RSDragonwilds/Saved/Config/LinuxServer'][0].modifiedAt = long();
 
     const standby = await takeOnPrimary(deepProfile, { options: {} });
     assert.strictEqual(standby.run.status, 'completed');
@@ -575,6 +579,9 @@ async function main() {
     const deepOnly = { c: allProfiles.find((candidate) => candidate.id === 'conan-exiles-world') };
     assert.strictEqual(canRetryOnPrimary(deepOnly, { stage: 'create_backup', taskFailures: [] }), false);
     assert.strictEqual(canRetryOnPrimary(deepOnly, { stage: 'node_auth', taskFailures: [] }), false);
+    const none = { stage: 'node_selection', taskFailures: [] };
+    assert.strictEqual(canRetryOnPrimary(deepOnly, none, [{ stage: 'create_backup' }, none]), false, 'a secondary was tried');
+    assert.strictEqual(canRetryOnPrimary(deepOnly, none, [none, none]), true);
     // Taken there with every file compared.
     ['soulmask-world', 'conan-exiles-world', 'scum-world', 'unturned-data', 'foundry-data', 'dst-data'].forEach((id) => assert.strictEqual(taken(id), true, id));
     // Games whose saves a listing cannot see change on a running server.
