@@ -66,6 +66,16 @@ const CASES = [
       'userdata',
     ],
   },
+  {
+    id: 'dst-data',
+    component: 'dontstarvetogetherdontstarvetogether',
+    repotag: 'runonflux/dst-server-flux',
+    volume: { '': [dir('flux', 6000), dir('Cluster_1')], flux: FLUX },
+    sources: [
+      'flux/state.json',
+      'Cluster_1',
+    ],
+  },
 ];
 
 async function main() {

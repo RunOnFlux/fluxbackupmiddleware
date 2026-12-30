@@ -1462,4 +1462,12 @@ module.exports = [
     match: { name: '^sonsoftheforest', repotag: '(^|/)sotf-server-flux', component: '^sonsoftheforest' },
     include: hubData(['userdata']),
   },
+  {
+    // Don't Starve Together on runonflux/dst-server-flux.
+    // Cluster_1 (the worlds and their settings) and flux/world.json and mods.json,
+    // which the image's own backups do not hold.
+    id: 'dst-data',
+    match: { name: '^dontstarvetogether', repotag: '(^|/)dst-server-flux', component: '^dontstarvetogether' },
+    include: hubData(['Cluster_1']),
+  },
 ];
