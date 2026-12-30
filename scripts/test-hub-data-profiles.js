@@ -110,6 +110,18 @@ const CASES = [
       'Euro Truck Simulator 2',
     ],
   },
+  {
+    id: 'abioticfactor-data',
+    component: 'abioticfactorabioticfactor',
+    repotag: 'runonflux/abioticfactor-server-flux',
+    volume: { '': [dir('flux', 6000), dir('SaveGames')], flux: FLUX, SaveGames: [dir('Server')], 'SaveGames/Server': [dir('Worlds'), dir('Sandbox'), file('Admin.ini'), dir('Backups')] },
+    sources: [
+      'flux/state.json',
+      'SaveGames/Server/Worlds',
+      'SaveGames/Server/Sandbox',
+      'SaveGames/Server/Admin.ini',
+    ],
+  },
 ];
 
 async function main() {

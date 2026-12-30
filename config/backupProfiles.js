@@ -1491,4 +1491,16 @@ module.exports = [
     match: { name: '^(eurotrucksimulator2|americantrucksimulator)', repotag: '(^|/)truckersim-server-flux', component: '^(eurotrucksimulator2|americantrucksimulator)' },
     include: hubData(['Euro Truck Simulator 2', 'American Truck Simulator']),
   },
+  {
+    // Abiotic Factor on runonflux/abioticfactor-server-flux.
+    // SaveGames less the game's rolling copies in SaveGames/Server/Backups.
+    // flux/worlds-seen.json stays: the image's world guard goes by it.
+    id: 'abioticfactor-data',
+    match: { name: '^abioticfactor', repotag: '(^|/)abioticfactor-server-flux', component: '^abioticfactor' },
+    include: [
+      { path: 'SaveGames/Server', required: true, children: true, excludeChildren: /^Backups$|\.sync-conflict-|^\.syncthing\..*\.tmp$/i },
+      { path: 'SaveGames', children: true, excludeChildren: /^Server$|\.sync-conflict-|^\.syncthing\..*\.tmp$/i },
+      ...hubData(['SaveGames'], ['SaveGames']),
+    ],
+  },
 ];
