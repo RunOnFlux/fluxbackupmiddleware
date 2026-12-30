@@ -887,6 +887,10 @@ module.exports = [
     // As in the hub's catalogue. Not the Ascended profile's: that match is
     // `arksurvivalascended`, and this layout has Saved/ under the data volume.
     match: { name: '^arksurvivalevolved', repotag: '(^|/)ase-server-flux', component: '^arksurvivalevolved' },
+    // As for Ascended: the map folders' files are listed, so a save written
+    // while the archive is taken is seen: tar fails or the archive is taken
+    // again. A cluster transfer file, deeper, is only seen if its size changes.
+    primarySafe: true,
     include: [
       // Each map folder: the world, every player's .arkprofile and tribe's
       // .arktribe and whatever else is there, but not the dated copies, the

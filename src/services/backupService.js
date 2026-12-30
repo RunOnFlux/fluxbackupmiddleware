@@ -3165,6 +3165,7 @@ module.exports = {
     enforceAppBackupRetention,
     resolveBackupProfiles,
     canRetryOnPrimary,
+    processAutomaticBackupInternal,
     checkpointComponent,
     claimNextAutomaticBackup,
     persistAutomaticBackupCompletion,

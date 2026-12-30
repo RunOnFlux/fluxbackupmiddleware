@@ -483,6 +483,8 @@ async function main() {
       true,
       'a file the node never made is the node failing',
     );
+    const taken = (id) => canRetryOnPrimary({ c: allProfiles.find((candidate) => candidate.id === id) }, { stage: 'node_selection', taskFailures: [] });
+    assert.strictEqual(taken('ark-evolved-world'), true, 'ARK: Survival Evolved is taken on the primary');
     // Games whose saves a listing cannot see change on a running server.
     ['zomboid-world', '7dtd-world', 'hytale-world', 'windrose-world', 'minecraft-java-world', 'minecraft-bedrock-world'].forEach((id) => {
       const unsafe = allProfiles.find((candidate) => candidate.id === id);

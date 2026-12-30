@@ -3,6 +3,7 @@ const assert = require('assert');
 const config = require('../config/default');
 const log = require('../src/lib/log');
 const { testHooks } = require('../src/services/backupService');
+const fluxOS = require('../src/services/fluxOsService');
 
 const originalLogError = log.error;
 const originalLogWarn = log.warn;
@@ -39,6 +40,46 @@ function createDatabase({
   };
 }
 
+// An app with one running location has no secondary: the first two attempts fail
+// to select one, and the last goes to the primary when the profile allows it.
+async function testOneLocationGoesToThePrimary(appname, component, repotag) {
+  const originals = { ...fluxOS };
+  const originalSetTimeout = global.setTimeout;
+  const attempts = [];
+  const running = {
+    id: 7, appname, components: [component], status: 'done', last_backup_timestamp: 0, is_marketplace: 1,
+  };
+  let token;
+  testHooks.setDatabaseForTests({
+    async execute(sql, params = []) {
+      if (sql.includes('SELECT *')) return [running];
+      if (sql.includes('SET dispatch_token')) { [token] = params; return { affectedRows: 1 }; }
+      if (sql.includes('SELECT id')) return [{ id: running.id, dispatch_token: token }];
+      if (sql.includes('FROM enterprise_app_discovery')) {
+        return [{ components: JSON.stringify([component]), repotags: JSON.stringify([repotag]) }];
+      }
+      return sql.trim().startsWith('SELECT') ? [] : { affectedRows: 1 };
+    },
+  });
+  try {
+    global.setTimeout = (callback) => originalSetTimeout(callback, 0);
+    fluxOS.isAppExpiredInGlobalSpecs = async () => false;
+    fluxOS.getSecondaryNodeSelection = async () => ({ node: null, reason: 'only the primary is running', diagnostics: [] });
+    fluxOS.getPrimaryNodeAddress = async () => '10.0.0.1:16127';
+    fluxOS.getAppOwnerDetailed = async () => ({ owner: 'owner', diagnostics: [] });
+    fluxOS.createBackupTaskWithTeamCredentials = async (node, name, components, a, b, profiles, options) => {
+      attempts.push({ node, onPrimary: options.onPrimary });
+      return { status: 'failed', error: 'stop here', diagnostics: [] };
+    };
+    await testHooks.processAutomaticBackupInternal();
+    return attempts;
+  } finally {
+    global.setTimeout = originalSetTimeout;
+    Object.assign(fluxOS, originals);
+    testHooks.setDatabaseForTests(null);
+  }
+}
+
 async function main() {
   log.error = () => {};
   log.warn = () => {};
@@ -46,6 +87,13 @@ async function main() {
 
   assert.strictEqual(config.automaticBackupSchedule.dispatcherIntervalMinutes, 1);
   assert.strictEqual(config.automaticBackupSchedule.maxConcurrentAutomaticBackups, 10);
+
+  const ase = await testOneLocationGoesToThePrimary('arksurvivalevolved1790000000000', 'arksurvivalevolved', 'runonflux/ase-server-flux:latest');
+  assert.strictEqual(ase.length, 1, 'no node was asked before the primary');
+  assert.strictEqual(ase[0].onPrimary, true);
+  assert(ase[0].node.includes('10-0-0-1'), ase[0].node);
+  const zomboid = await testOneLocationGoesToThePrimary('projectzomboid1790000000000', 'projectzomboid', 'danixu86/project-zomboid-dedicated-server:latest');
+  assert.deepStrictEqual(zomboid, [], 'a profile that is not safe there never reaches the primary');
 
   const now = Date.parse('2026-08-21T10:00:00.000Z');
   const claimed = await testHooks.claimNextAutomaticBackup(
