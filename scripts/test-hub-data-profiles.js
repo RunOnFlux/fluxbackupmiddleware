@@ -31,6 +31,19 @@ const CASES = [
       'banlist.txt',
     ],
   },
+  {
+    id: 'icarus-data',
+    component: 'icarusicarus',
+    repotag: 'runonflux/icarus-server-flux',
+    volume: { '': [dir('flux', 6000), dir('PlayerData'), dir('Config'), dir('Lists'), dir('Mods')], flux: FLUX },
+    sources: [
+      'flux/state.json',
+      'PlayerData',
+      'Config',
+      'Lists',
+      'Mods',
+    ],
+  },
 ];
 
 async function main() {

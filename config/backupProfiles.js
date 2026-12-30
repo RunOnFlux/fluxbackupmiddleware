@@ -1434,4 +1434,11 @@ module.exports = [
       ...hubData(['Worlds'], ['Worlds']),
     ],
   },
+  {
+    // Icarus on runonflux/icarus-server-flux.
+    // The prospects (PlayerData), the server's ini and lists, and the owner's paks.
+    id: 'icarus-data',
+    match: { name: '^icarus', repotag: '(^|/)icarus-server-flux', component: '^icarus' },
+    include: hubData(['PlayerData', 'Config']),
+  },
 ];
