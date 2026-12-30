@@ -166,6 +166,17 @@ const CASES = [
       'persistent',
     ],
   },
+  {
+    id: 'theforest-data',
+    component: 'theforesttheforest',
+    repotag: 'runonflux/theforest-server-flux',
+    volume: { '': [dir('flux', 6000), dir('saves'), file('config.cfg')], flux: FLUX },
+    sources: [
+      'flux/state.json',
+      'saves',
+      'config.cfg',
+    ],
+  },
 ];
 
 async function main() {

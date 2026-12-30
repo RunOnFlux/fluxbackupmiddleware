@@ -1533,4 +1533,11 @@ module.exports = [
     match: { name: '^foundry', repotag: '(^|/)foundry-server-flux', component: '^foundry' },
     include: hubData(['persistent']),
   },
+  {
+    // The Forest on runonflux/theforest-server-flux.
+    // saves/ and config.cfg.
+    id: 'theforest-data',
+    match: { name: '^theforest', repotag: '(^|/)theforest-server-flux', component: '^theforest' },
+    include: hubData(['saves', 'config.cfg']),
+  },
 ];
