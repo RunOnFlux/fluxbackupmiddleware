@@ -4,6 +4,7 @@ const config = require('../config/default');
 const log = require('../src/lib/log');
 const { testHooks } = require('../src/services/backupService');
 const fluxOS = require('../src/services/fluxOsService');
+const discordNotifier = require('../src/services/discordNotifier');
 
 const originalLogError = log.error;
 const originalLogWarn = log.warn;
@@ -45,6 +46,7 @@ function createDatabase({
 async function testOneLocationGoesToThePrimary(appname, component, repotag) {
   const originals = { ...fluxOS };
   const originalSetTimeout = global.setTimeout;
+  const originalNotify = discordNotifier.notifyAutomaticBackupFailure;
   const attempts = [];
   const running = {
     id: 7, appname, components: [component], status: 'done', last_backup_timestamp: 0, is_marketplace: 1,
@@ -63,6 +65,8 @@ async function testOneLocationGoesToThePrimary(appname, component, repotag) {
   });
   try {
     global.setTimeout = (callback) => originalSetTimeout(callback, 0);
+    // Every run here ends in a failure: none of them may reach a real webhook.
+    discordNotifier.notifyAutomaticBackupFailure = async () => true;
     fluxOS.isAppExpiredInGlobalSpecs = async () => false;
     fluxOS.getSecondaryNodeSelection = async () => ({ node: null, reason: 'only the primary is running', diagnostics: [] });
     fluxOS.getPrimaryNodeAddress = async () => '10.0.0.1:16127';
@@ -75,6 +79,7 @@ async function testOneLocationGoesToThePrimary(appname, component, repotag) {
     return attempts;
   } finally {
     global.setTimeout = originalSetTimeout;
+    discordNotifier.notifyAutomaticBackupFailure = originalNotify;
     Object.assign(fluxOS, originals);
     testHooks.setDatabaseForTests(null);
   }
