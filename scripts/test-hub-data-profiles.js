@@ -46,20 +46,6 @@ const CASES = [
     ],
   },
   {
-    id: 'theisle-data',
-    component: 'theisletheisle',
-    repotag: 'runonflux/theisle-server-flux',
-    volume: {
-      '': [dir('flux', 6000), dir('Saved')], flux: FLUX, Saved: [dir('PlayerData'), dir('Config'), dir('Logs'), dir('Demos'), dir('Crashes')], 'flux/backups': [file('20260101-000000-theisle.tar.gz'), file('20260102-000000-theisle.tar.gz')],
-    },
-    sources: [
-      'flux/state.json',
-      'Saved/PlayerData',
-      'Saved/Config',
-      'flux/backups/20260102-000000-theisle.tar.gz',
-    ],
-  },
-  {
     id: 'sotf-data',
     component: 'sonsoftheforestsonsoftheforest',
     repotag: 'runonflux/sotf-server-flux',
@@ -118,26 +104,13 @@ const CASES = [
     component: 'abioticfactorabioticfactor',
     repotag: 'runonflux/abioticfactor-server-flux',
     volume: {
-      '': [dir('flux', 6000), dir('SaveGames')], flux: FLUX, SaveGames: [dir('Server')], 'SaveGames/Server': [dir('Worlds'), dir('Sandbox'), file('Admin.ini'), dir('Backups')],
+      '': [dir('flux', 6000), dir('SaveGames')], flux: FLUX, SaveGames: [dir('Server')], 'SaveGames/Server/Worlds': [dir('Cascade')], 'SaveGames/Server': [dir('Worlds'), dir('Sandbox'), file('Admin.ini'), dir('Backups')],
     },
     sources: [
       'flux/state.json',
-      'SaveGames/Server/Worlds',
+      'SaveGames/Server/Worlds/Cascade',
       'SaveGames/Server/Sandbox',
       'SaveGames/Server/Admin.ini',
-    ],
-  },
-  {
-    id: 'tf2-data',
-    component: 'teamfortress2teamfortress2',
-    repotag: 'runonflux/tf2-server-flux',
-    volume: { '': [dir('flux', 6000), dir('custom'), dir('addons'), dir('cfg-sourcemod'), file('banned_ip.cfg')], flux: FLUX },
-    sources: [
-      'flux/state.json',
-      'custom',
-      'addons',
-      'cfg-sourcemod',
-      'banned_ip.cfg',
     ],
   },
   {
@@ -256,6 +229,17 @@ async function main() {
     ['state.json', 'settings.json', 'worlds-seen.json', 'mods.json']
       .forEach((name) => assert(!rule.name.test(name), `${id} keeps ${name}`));
   }
+  const ats = backupProfiles.profileForComponent({
+    appname: 'americantrucksimulator1790000000000', component: 'americantrucksimulatoramericantrucksimulator', repotag: null, componentCount: 1,
+  });
+  assert.strictEqual(ats?.id, 'truckersim-data', 'American Truck Simulator by component');
+  const kf2 = CASES.find((item) => item.id === 'killingfloor2-data');
+  const profile = backupProfiles.profileForComponent({
+    appname: 'x1', component: kf2.component, repotag: null, componentCount: 1,
+  });
+  const emptyFlux = { ...kf2.volume, flux: [dir('backups'), file('restore-pending.json')] };
+  const listed = await backupProfiles.collectProfileListings(profile, async (folder) => emptyFlux[folder] || null);
+  assert.strictEqual(backupProfiles.planProfiledArchive(profile, listed).fits, false, 'nothing to restore into flux/');
   console.log(`Hub data profile tests passed (${CASES.length} games)`);
 }
 

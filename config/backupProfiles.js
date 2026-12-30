@@ -634,7 +634,7 @@ const FLUX_SCRATCH = new RegExp([
   // transfers, scratch folders and the image's own backups
   '^(backups|uploads|exports|tmp|logs|corrupt|unsaved-worlds|load-pending)$',
   // requests for the next start
-  '^(restore-request(\\.json)?|restore-pending\\.json|restore\\.json|load-pending\\.json|new-world\\.json|plugin-ops\\.json)$',
+  '^(restore-request(\\.json)?|restore-pending\\.json|restore\\.json|load-pending\\.json|new-world\\.json)$',
   // update bookkeeping and logs
   '^(update-target\\.json|update-failed\\.json|flux\\.log(\\.1)?|current\\.log|gslt-refused)$',
   `^(${NEVER_KEPT})`,
@@ -647,7 +647,7 @@ const FLUX_SCRATCH = new RegExp([
  */
 const HUB_RESTORE_CLEAR = [{
   folder: 'flux',
-  name: /^(restore-request(\.json)?|restore-pending\.json|restore\.json|load-pending\.json|new-world\.json|plugin-ops\.json|pending\.json|settings-pending\.json|admins-pending\.json)$/,
+  name: /^(restore-request(\.json)?|restore-pending\.json|restore\.json|load-pending\.json|new-world\.json|plugin-ops\.json|pending\.json|settings-pending\.json|admins-pending\.json|prospect-choice\.json)$/,
 }];
 
 /** Refuses a folder with a sync still arriving in it, or in a folder listed under it. */
@@ -677,11 +677,17 @@ function hubDataPresent(names) {
 /**
  * Everything at the top of appdata but flux/ and `elsewhere` (folders another
  * entry takes), and everything in flux/ but FLUX_SCRATCH.
+ *
+ * With `requests` (an image the panel leaves requests for in flux/), the
+ * archive must restore something into flux/: a restore clears a folder only
+ * when it does, so without it a later request would run over the restored data.
  */
-function hubData(world, elsewhere = []) {
+function hubData(world, elsewhere = [], { requests = true } = {}) {
   const skipped = ['flux', ...elsewhere].join('|');
   return [
-    { path: 'flux', children: true, excludeChildren: FLUX_SCRATCH },
+    {
+      path: 'flux', required: requests, children: true, excludeChildren: FLUX_SCRATCH,
+    },
     {
       path: '',
       children: true,
@@ -1483,30 +1489,6 @@ module.exports = [
     include: hubData(['PlayerData', 'Config']),
   },
   {
-    // The Isle on runonflux/theisle-server-flux.
-    // The volume is the game's Saved folder, under Saved/. Logs, Demos and Crashes
-    // are left out. The database is SQLite in WAL mode, and the standby's copy and
-    // its WAL arrive on their own, so the image's newest backup, taken from one
-    // copy, goes too.
-    id: 'theisle-data',
-    match: { name: '^theisle', repotag: '(^|/)theisle-server-flux', component: '^theisle' },
-    restoreClear: HUB_RESTORE_CLEAR,
-    include: [
-      {
-        path: 'Saved',
-        required: true,
-        children: true,
-        excludeChildren: /^(Logs|Demos|Crashes)$|\.sync-conflict-|^\.syncthing\..*\.tmp$/i,
-        validate: hubFolderSettled,
-      },
-      {
-        path: 'flux/backups',
-        latest: { name: /^\d{8}-\d{6}-theisle(-[a-z-]+)?\.tar\.gz$/, settledMs: 5 * 60 * 1000 },
-      },
-      ...hubData(['Saved'], ['Saved']),
-    ],
-  },
-  {
     // Sons of the Forest on runonflux/sotf-server-flux.
     // userdata/: the saves, the server's cfg and the owners list.
     id: 'sotf-data',
@@ -1556,10 +1538,17 @@ module.exports = [
     restoreClear: HUB_RESTORE_CLEAR,
     include: [
       {
+        path: 'SaveGames/Server/Worlds',
+        required: true,
+        children: true,
+        excludeChildren: /\.sync-conflict-|^\.syncthing\..*\.tmp$/i,
+        validate: hubFolderSettled,
+      },
+      {
         path: 'SaveGames/Server',
         required: true,
         children: true,
-        excludeChildren: /^Backups$|\.sync-conflict-|^\.syncthing\..*\.tmp$/i,
+        excludeChildren: /^(Backups|Worlds)$|\.sync-conflict-|^\.syncthing\..*\.tmp$/i,
         validate: hubFolderSettled,
       },
       {
@@ -1570,15 +1559,6 @@ module.exports = [
       },
       ...hubData(['SaveGames'], ['SaveGames']),
     ],
-  },
-  {
-    // Team Fortress 2 on runonflux/tf2-server-flux.
-    // The owner's maps and cfg (custom), SourceMod (addons, cfg-sourcemod) and the
-    // ban lists.
-    id: 'tf2-data',
-    match: { name: '^teamfortress2', repotag: '(^|/)tf2-server-flux', component: '^teamfortress2' },
-    restoreClear: HUB_RESTORE_CLEAR,
-    include: hubData(['custom', 'addons', 'cfg-sourcemod']),
   },
   {
     // BeamMP on runonflux/beammp-server-flux.
@@ -1595,7 +1575,7 @@ module.exports = [
     id: 'unturned-data',
     match: { name: '^unturned', repotag: '(^|/)unturned-server-flux', component: '^unturned' },
     restoreClear: HUB_RESTORE_CLEAR,
-    include: hubData(['Default']),
+    include: hubData(['Default'], [], { requests: false }),
   },
   {
     // Foundry on runonflux/foundry-server-flux.

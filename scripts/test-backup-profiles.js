@@ -1879,6 +1879,8 @@ async function main() {
     // written for another game: each marketplace component and image is checked.
     const withoutProfile = [
       ['factorio', 'factoriotools/factorio:stable'],
+      ['theisletheisle', 'runonflux/theisle-server-flux:1.1.2'],
+      ['teamfortress2teamfortress2', 'runonflux/tf2-server-flux:1.0.2'],
       ['vintagestoryvintagestory', 'runonflux/vintagestory-server-flux:1.0.3'],
       ['armareforgerarmareforger', 'runonflux/arma-reforger:latest'],
     ];
