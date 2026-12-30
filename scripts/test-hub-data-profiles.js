@@ -100,6 +100,16 @@ const CASES = [
       'banned_user.cfg',
     ],
   },
+  {
+    id: 'truckersim-data',
+    component: 'eurotrucksimulator2eurotrucksimulator2',
+    repotag: 'runonflux/truckersim-server-flux',
+    volume: { '': [dir('flux', 6000), dir('Euro Truck Simulator 2')], flux: FLUX },
+    sources: [
+      'flux/state.json',
+      'Euro Truck Simulator 2',
+    ],
+  },
 ];
 
 async function main() {

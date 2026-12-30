@@ -1484,4 +1484,11 @@ module.exports = [
     match: { name: '^counterstrike2', repotag: '(^|/)cs2-server-flux', component: '^counterstrike2' },
     include: hubData(['cfg']),
   },
+  {
+    // Euro and American Truck Simulator on runonflux/truckersim-server-flux.
+    // The game's home folder (server packages, ban list) and flux/settings.json.
+    id: 'truckersim-data',
+    match: { name: '^(eurotrucksimulator2|americantrucksimulator)', repotag: '(^|/)truckersim-server-flux', component: '^(eurotrucksimulator2|americantrucksimulator)' },
+    include: hubData(['Euro Truck Simulator 2', 'American Truck Simulator']),
+  },
 ];
