@@ -954,12 +954,12 @@ const quotaDeferrals = new Map();
 
 /**
  * Whether quota pruning may still put this upload off and wait for a fault to
- * pass. After quotaDeferralLimitMs it goes ahead with what it has, so a lasting
- * fault never costs the new backup.
+ * pass, for limitMs counted from the first time it was put off. After the
+ * default limit it goes ahead with what it has.
  */
-function mayDeferQuotaPruning(task) {
+function mayDeferQuotaPruning(task, limitMs = config.quotaDeferralLimitMs) {
   if (!quotaDeferrals.has(task.taskId)) quotaDeferrals.set(task.taskId, Date.now());
-  return Date.now() - quotaDeferrals.get(task.taskId) < config.quotaDeferralLimitMs;
+  return Date.now() - quotaDeferrals.get(task.taskId) < limitMs;
 }
 
 // An error that retries the upload later without counting against it.
@@ -1031,6 +1031,10 @@ async function ensureUserQuotaForDownloadedTask(task) {
 
     if (usedBytes > quotaLimit) {
       log.warn(`Quota pruning did not free enough space for task ${task.taskId}: used=${usedBytes}, limit=${quotaLimit}`);
+      // The space is there to reclaim: cancel only if removing keeps failing.
+      if (failedRank !== null && mayDeferQuotaPruning(task, config.quotaRemovalFailureLimitMs)) {
+        throw quotaDeferral('Quota pruning could not remove older backups');
+      }
       return false;
     }
 
@@ -1084,6 +1088,7 @@ async function runTask(id) {
     }
     if (!task.uploaded && !await ensureUserQuotaForDownloadedTask(task)) {
       await cancelTaskDueToQuota(task, id, task.filesize);
+      quotaDeferrals.delete(task.taskId);
       return;
     }
     // check if file is uploaded

@@ -20,6 +20,9 @@ module.exports = {
   quotaPerUser: 20, // GiB
   // Short, so a slow upload still ends within the 60 minutes a run waits for it.
   quotaDeferralLimitMs: 5 * 60 * 1000,
+  // When FluxDrive will not remove old backups there is nothing else to try, so
+  // the upload waits longer before being cancelled, still within those 60 minutes.
+  quotaRemovalFailureLimitMs: 45 * 60 * 1000,
   maxUploadedBackupsPerApp: 7, // Completed runs per owner/app, including all components
   // Kept beyond the runs above: the first automatic run of each of the last periods.
   longTermBackupPeriodDays: 15,

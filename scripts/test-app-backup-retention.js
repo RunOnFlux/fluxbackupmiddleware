@@ -242,6 +242,42 @@ async function main() {
     } finally {
       Date.now = realNow;
     }
+    // Nothing can be removed: the upload waits, and is refused only after the limit.
+    const removeOne = fluxDrive.removeFileVerified;
+    fluxDrive.removeFileVerified = async () => ({ status: 'error', message: 'FluxDrive unavailable' });
+    const stuck = { ...upload, taskId: 'stuck' };
+    const single = { ...upload, taskId: 'single' };
+    try {
+      seed();
+      config.quotaPerUser = 20;
+      // eslint-disable-next-line no-restricted-syntax
+      for (const minutes of [0, 10, 44]) {
+        Date.now = () => startedAt + minutes * 60000;
+        // eslint-disable-next-line no-await-in-loop
+        await assert.rejects(
+          testHooks.ensureUserQuotaForDownloadedTask(stuck),
+          (error) => error.deferWithoutFailure === true,
+        );
+      }
+      Date.now = () => startedAt + 46 * 60000;
+      assert.strictEqual(await testHooks.ensureUserQuotaForDownloadedTask(stuck), false);
+      assert.deepStrictEqual(quotaRemoved, []);
+      // A single run to give up, with no other to turn to, waits as well.
+      stored = [automatic(1)];
+      config.quotaPerUser = 4;
+      Date.now = () => startedAt;
+      await assert.rejects(
+        testHooks.ensureUserQuotaForDownloadedTask(single),
+        (error) => error.deferWithoutFailure === true,
+      );
+      fluxDrive.removeFileVerified = async () => ({ status: 'success' });
+      Date.now = () => startedAt + 30 * 60000;
+      assert.strictEqual(await testHooks.ensureUserQuotaForDownloadedTask(single), true);
+      assert.deepStrictEqual(quotaRemoved, ['1x']);
+    } finally {
+      Date.now = realNow;
+      fluxDrive.removeFileVerified = removeOne;
+    }
     // A fault that lasts does not cost the new backup: pruning goes on.
     const originalDeferralLimit = config.quotaDeferralLimitMs;
     config.quotaDeferralLimitMs = 0;
