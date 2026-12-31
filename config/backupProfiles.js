@@ -1389,15 +1389,15 @@ module.exports = [
     // its release into the top and into R5/Binaries and R5/Content/Paks, and
     // installs itself again when .windroseplus_version is missing.
     id: 'windrose-world',
-    // Measured 2026-12-30 with nobody on, in local Docker. Without Windrose+:
-    // 14 of 14 attempts accepted on indifferentbroccoli, 12 of 12 on
-    // runonflux/windrose-server-flux (a write about every 60 s; 2 of them on
-    // the second archive), and restores of both loaded the same world. With
-    // Windrose+ on: 0 of 12 on each image,
-    // refused by the quiet wait before any archive is written
-    // (windrose_plus_data is rewritten every few seconds). The game loads the
-    // world from RocksDB_v2_Backups at boot, so the archive must keep it.
-    // Not measured: a server with players.
+    // Measured with nobody on, in local Docker. Without Windrose+, on
+    // runonflux/windrose-server-flux: 12 of 12 attempts accepted (2026-12-31, a
+    // write about every 60 s, 2 of them on the second archive). Before the
+    // retry waited (2026-12-30, not re-measured): 14 of 14 on
+    // indifferentbroccoli, and with Windrose+ on 0 of 12 on each image, refused
+    // by the quiet wait before any archive is written (windrose_plus_data is
+    // rewritten every few seconds). Restores on both images loaded the same
+    // world. The game loads it from RocksDB_v2_Backups at boot, so the archive
+    // must keep that. Not measured: a server with players.
     primaryDeep: true,
     // As in the hub's catalogue.
     match: { name: 'windrose', repotag: 'windrose', component: '^windrose' },

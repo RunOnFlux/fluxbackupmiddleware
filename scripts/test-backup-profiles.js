@@ -624,6 +624,21 @@ async function main() {
     });
     assert.strictEqual(vanished.run.status, 'completed', vanished.run.error);
 
+    // Gone only when walked after the archive: that one is not accepted. The
+    // route reads the tree twice a request, so the third read is that walk's.
+    let reads = 0;
+    Object.defineProperty(tree, playersDir, {
+      configurable: true,
+      enumerable: true,
+      get: () => { reads += 1; return reads === 3 ? undefined : stored; },
+    });
+    const lateGone = await takeOnPrimary(deepProfile);
+    Object.defineProperty(tree, playersDir, {
+      configurable: true, enumerable: true, writable: true, value: stored,
+    });
+    assert.strictEqual(lateGone.run.status, 'completed', lateGone.run.error);
+    assert.strictEqual(lateGone.sources.length, 2, 'the unverified archive is written again');
+
     // A listing that fails once the archive is written leaves none behind on
     // the running server's volume.
     let broken = false;
