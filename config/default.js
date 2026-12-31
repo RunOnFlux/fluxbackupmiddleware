@@ -17,7 +17,7 @@ module.exports = {
   maxPendingTasksPerOwner: 100,
   maxPendingManualTasks: 1000,
   backupDownloadTimeoutMs: 2 * 60 * 60 * 1000,
-  quotaPerUser: 20, // GiB
+  quotaPerUser: 15, // GiB
   // Short, so a slow upload still ends within the 60 minutes a run waits for it.
   quotaDeferralLimitMs: 5 * 60 * 1000,
   maxUploadedBackupsPerApp: 7, // Completed runs per owner/app, including all components
@@ -28,7 +28,7 @@ module.exports = {
     standardIntervalHours: 7 * 24,
     marketplaceIntervalHours: 24,
     dispatcherIntervalMinutes: 1,
-    maxConcurrentAutomaticBackups: 10,
+    maxConcurrentAutomaticBackups: 6,
     dispatcherLeaseMinutes: 6 * 60,
     discordFailureCooldownMinutes: 60,
   },

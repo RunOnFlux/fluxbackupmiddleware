@@ -145,7 +145,7 @@ async function main() {
   log.info = () => {};
 
   assert.strictEqual(config.automaticBackupSchedule.dispatcherIntervalMinutes, 1);
-  assert.strictEqual(config.automaticBackupSchedule.maxConcurrentAutomaticBackups, 10);
+  assert.strictEqual(config.automaticBackupSchedule.maxConcurrentAutomaticBackups, 6);
 
   const ase = await testOneLocationGoesToThePrimary('arksurvivalevolved1790000000000', 'arksurvivalevolved', 'runonflux/ase-server-flux:latest');
   assert.strictEqual(ase.length, 1, 'no node was asked before the primary');
