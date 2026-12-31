@@ -100,7 +100,9 @@ async function main() {
   const withSecondary = await testOneLocationGoesToThePrimary('arksurvivalevolved1790000000000', 'arksurvivalevolved', 'runonflux/ase-server-flux:latest', '10.0.0.2:16127');
   assert.deepStrictEqual(withSecondary.map((attempt) => attempt.onPrimary), [false, false, false], 'a secondary that fails keeps the last attempt');
   const zomboid = await testOneLocationGoesToThePrimary('projectzomboid1790000000000', 'projectzomboid', 'danixu86/project-zomboid-dedicated-server:latest');
-  assert.deepStrictEqual(zomboid, [], 'a profile that is not safe there never reaches the primary');
+  assert.deepStrictEqual(zomboid.map((attempt) => attempt.onPrimary), [true], 'Project Zomboid is taken on the primary');
+  const sevenDays = await testOneLocationGoesToThePrimary('7daystodie1790000000000', '7daystodie', 'runonflux/7dtd-server-flux:latest');
+  assert.deepStrictEqual(sevenDays, [], 'a profile that is not safe there never reaches the primary');
 
   const now = Date.parse('2026-08-21T10:00:00.000Z');
   const claimed = await testHooks.claimNextAutomaticBackup(

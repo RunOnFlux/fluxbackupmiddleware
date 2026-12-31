@@ -743,9 +743,9 @@ async function main() {
     assert.strictEqual(canRetryOnPrimary(deepOnly, none, [{ stage: 'create_backup' }, none]), false, 'a secondary was tried');
     assert.strictEqual(canRetryOnPrimary(deepOnly, none, [none, none]), true);
     // Taken there with every file compared.
-    ['soulmask-world', 'conan-exiles-world', 'scum-world', 'unturned-data', 'foundry-data', 'dst-data', 'windrose-world'].forEach((id) => assert.strictEqual(taken(id), true, id));
+    ['soulmask-world', 'conan-exiles-world', 'scum-world', 'unturned-data', 'foundry-data', 'dst-data', 'windrose-world', 'zomboid-world'].forEach((id) => assert.strictEqual(taken(id), true, id));
     // Games whose saves a listing cannot see change on a running server.
-    ['zomboid-world', '7dtd-world', 'hytale-world', 'minecraft-java-world', 'minecraft-bedrock-world'].forEach((id) => {
+    ['7dtd-world', 'hytale-world', 'minecraft-java-world', 'minecraft-bedrock-world'].forEach((id) => {
       const unsafe = allProfiles.find((candidate) => candidate.id === id);
       assert(unsafe, id);
       assert.strictEqual(canRetryOnPrimary({ c: unsafe }, { stage: 'create_backup', taskFailures: [] }), false, `${id} is not taken on the primary`);
