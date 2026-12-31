@@ -868,6 +868,7 @@ async function enforceAppBackupRetention(owner, appname) {
         AND retained.uploaded = 1 AND retained.finishTime > 0
         AND retained.removedFromFluxdrive = 0
         AND retained.hash IS NOT NULL AND retained.hash <> ''
+        AND (retained.backup_type IS NULL OR retained.backup_type <> 'automatic_failed')
         AND NOT EXISTS (
           SELECT 1 FROM tasks pending
           WHERE pending.owner = retained.owner AND pending.appname = retained.appname
@@ -877,6 +878,18 @@ async function enforceAppBackupRetention(owner, appname) {
         )
     `, [owner, appname]);
     const batches = groupBackupTasksByAge(tasks);
+    // A component that never registered has no task row, so until the run is
+    // marked done its siblings look like a complete backup. Leave the newest
+    // automatic run out: it neither counts nor replaces anything.
+    const [schedule] = await dbCli.execute(
+      'SELECT status FROM automatic_backups WHERE appname = ?',
+      [appname],
+    );
+    if (schedule && schedule.status !== 'done') {
+      const unconfirmed = batches.map((batch) => batch.tasks
+        .some((task) => task.backup_type === 'automatic')).lastIndexOf(true);
+      if (unconfirmed >= 0) batches.splice(unconfirmed, 1);
+    }
     const longTerm = selectLongTermBatches(batches, getLongTermOptions());
     const excess = batches.slice(0, Math.max(0, batches.length - limit))
       .filter((batch) => !longTerm.has(batch));
@@ -2910,6 +2923,13 @@ async function processAutomaticBackupInternal() {
           } catch (statsError) {
             log.error(`Automatic backup ${appname} is complete, but its activity statistics could not be loaded: ${getErrorMessage(statsError)}`);
           }
+          // The run is confirmed now, so it can take its place among the kept ones.
+          try {
+            await enforceAppBackupRetention(owner, appname);
+          } catch (retentionError) {
+            log.error(`App retention cleanup failed for ${appname}: ${getErrorMessage(retentionError)}`);
+          }
+
           await recordAutomaticRunActivity({
             automaticBackup,
             runStartedAt: automaticRunStartedAt,

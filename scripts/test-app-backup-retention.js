@@ -22,6 +22,7 @@ async function main() {
   }
   testHooks.setDatabaseForTests({
     execute: async (sql, params) => {
+      if (sql.includes('FROM automatic_backups')) return [];
       assert.deepStrictEqual(params, ['owner-a', 'app-a']);
       assert(sql.includes('pending.owner = retained.owner'));
       assert(sql.includes('pending.timestamp = retained.timestamp'));
@@ -57,8 +58,10 @@ async function main() {
     const day = 24 * 60 * 60;
     const start = 1767225600;
     tasks = [];
+    let status = 'done';
     testHooks.setDatabaseForTests({
       execute: async (sql) => {
+        if (sql.includes('FROM automatic_backups')) return [{ status }];
         assert(sql.includes('retained.backup_type'));
         return tasks;
       },
@@ -89,6 +92,29 @@ async function main() {
     const kept = tasks.length;
     await testHooks.enforceAppBackupRetention('owner-a', 'app-a');
     assert.strictEqual(tasks.length, kept);
+    // Half a run that opens a new period: one component is up, the other never
+    // registered. Nothing may make way for it, and it is rolled back later.
+    const run = (dayNumber) => ({
+      taskId: dayNumber,
+      appname: 'app-a',
+      timestamp: (1364 * 15 + dayNumber) * day, // day 0 opens a 15 day period
+      hash: `hash-${dayNumber}`,
+      backup_type: 'automatic',
+    });
+    const before = [0, 15, 23, 24, 25, 26, 27, 28, 29];
+    tasks = [...before, 30].map(run);
+    status = 'pending';
+    await testHooks.enforceAppBackupRetention('owner-a', 'app-a');
+    assert.deepStrictEqual(tasks.map((task) => task.taskId), [...before, 30]);
+    tasks = before.map(run);
+    status = 'failing';
+    await testHooks.enforceAppBackupRetention('owner-a', 'app-a');
+    assert.deepStrictEqual(tasks.map((task) => task.taskId), before);
+    // The same run once it is confirmed takes its place.
+    tasks = [...before, 30].map(run);
+    status = 'done';
+    await testHooks.enforceAppBackupRetention('owner-a', 'app-a');
+    assert.deepStrictEqual(tasks.map((task) => task.taskId), [15, 24, 25, 26, 27, 28, 29, 30]);
     config.maxUploadedBackupsPerApp = 0;
     await assert.rejects(testHooks.enforceAppBackupRetention('owner-a', 'app-a'), /positive integer/);
   } finally {

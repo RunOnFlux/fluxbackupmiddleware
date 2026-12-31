@@ -56,7 +56,8 @@ function planBackupPruning(tasks, bytesNeeded) {
   };
 }
 
-// Task timestamps are in milliseconds; seconds are tolerated, as in adminData.
+// Task timestamps are in milliseconds (when the node created the archive). A
+// value in seconds is still put in the right period.
 function timestampMs(value) {
   const time = Number(value);
   return time < 100000000000 ? time * 1000 : time;
