@@ -187,6 +187,8 @@ async function main() {
     let outcome = await fluxOS.testHooks.createProfiledArchiveOnNode(NODE, 'auth', APP, COMPONENT, profile, []);
     assert.deepStrictEqual(outcome, { fits: true });
     const compress = calls.find((r) => r.url.endsWith('/apps/compressobject'));
+    const listed = calls.filter((r) => r.url.includes('/apps/getfolderinfo/'));
+    assert(listed.length && listed.every((r) => r.timeout === 60 * 1000), 'a listing has a minute');
     assert.deepStrictEqual(compress.data, {
       appname: APP,
       component: COMPONENT,
