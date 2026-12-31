@@ -51,7 +51,7 @@ const run = (appname, dayNumber, type = 'automatic', scale = 1) => ({
 });
 const dayOf = (batch) => (Number(batch.timestamp) - start) / day;
 // Every run is on record as successful unless a test says otherwise.
-const all = { has: () => true };
+const all = { has: () => true, get: () => 1 };
 
 const history = [run('app-a', 0, 'manual'), run('app-a', 1), run('app-a', 2), run('app-a', 16), run('app-a', 17), run('app-a', 31)];
 assert.deepStrictEqual(
@@ -71,24 +71,42 @@ assert.deepStrictEqual(
   orderBatchesForQuotaPruning([
     run('app-a', 1), run('app-a', 2), run('app-a', 16), run('app-a', 17), run('app-a', 18),
     run('app-b', 0),
-  ], options, { confirmed: all }).map((batch) => [batch.appname, dayOf(batch)]),
+  ], options, all).map((batch) => [batch.appname, dayOf(batch)]),
   [['app-a', 2], ['app-a', 17], ['app-a', 1], ['app-a', 16], ['app-b', 0], ['app-a', 18]],
 );
 
-// app-a has a run in progress: it must not push the confirmed ones out first.
+// The newest run has no success record: the last confirmed one is kept with it.
+const notDay30 = { has: (key) => !key.endsWith(`:${start + 30 * day}`), get: () => 1 };
 assert.deepStrictEqual(
   orderBatchesForQuotaPruning([
     run('app-a', 0), run('app-a', 15), run('app-a', 28), run('app-a', 29), run('app-a', 30),
-  ], options, { confirmed: all, unconfirmed: new Set(['app-a']) }).map(dayOf),
+  ], options, notDay30).map(dayOf),
   [28, 0, 15, 29, 30],
 );
+// A run that has since lost a file takes no long-term place.
+const twoFiles = { has: () => true, get: (key) => (key.endsWith(`:${start + day}`) ? 2 : 1) };
 assert.deepStrictEqual(
-  orderBatchesForQuotaPruning([run('app-a', 0)], options, { confirmed: all, unconfirmed: new Set(['app-a']) }).map(dayOf),
-  [0],
+  Array.from(selectLongTermBatches(groupBackupTasksByAge(history), options, twoFiles)).map(dayOf),
+  [16, 31],
+);
+assert.deepStrictEqual(
+  Array.from(selectLongTermBatches(
+    groupBackupTasksByAge([run('app-a', 1), run('app-a', 2)]),
+    options,
+    twoFiles,
+  )).map(dayOf),
+  [2],
+);
+// Mixed units still keep the most recent periods.
+const mixed = [run('app-a', 31, 'automatic', 1000), run('app-a', 1), run('app-a', 16)];
+assert.deepStrictEqual(
+  Array.from(selectLongTermBatches(groupBackupTasksByAge(mixed), options, all))
+    .map((batch) => batch.timestamp).sort((a, b) => a - b),
+  [mixed[2].timestamp, mixed[0].timestamp],
 );
 
 // A run with no success record takes no long-term place.
-const onlyDay16 = new Set([`automatic:app-a:${start + 16 * day}`]);
+const onlyDay16 = new Map([[`automatic:app-a:${start + 16 * day}`, 1]]);
 assert.deepStrictEqual(
   Array.from(selectLongTermBatches(groupBackupTasksByAge(history), options, onlyDay16)).map(dayOf),
   [16],

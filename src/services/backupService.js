@@ -826,20 +826,23 @@ function getLongTermOptions() {
 }
 
 /**
- * Runs recorded as successful. Only these may take a long-term place: a half
- * run left by a timeout or a restart has task rows but no such record.
+ * The runs among these recorded as successful, with the number of files each one
+ * stored. Only they may take a long-term place: a half run left by a timeout or
+ * a restart has task rows but no such record.
+ *
+ * @returns {Promise<Map<string, number>>} `automatic:<app>:<timestamp>` to files.
  */
-async function getConfirmedRunKeys(tasks) {
+async function getConfirmedRuns(tasks) {
   // Looked up by batch_key, which is indexed: the events table is never pruned.
   const keys = Array.from(new Set(tasks.map((task) => `automatic:${task.appname}:${task.timestamp}`)));
-  if (!keys.length) return new Set();
+  if (!keys.length) return new Map();
   const rows = await dbCli.execute(
-    `SELECT batch_key FROM backup_activity_events
+    `SELECT batch_key, file_count FROM backup_activity_events
      WHERE batch_key IN (${keys.map(() => '?').join(', ')})
        AND event_kind = 'run' AND outcome = 'success'`,
     keys,
   );
-  return new Set(rows.map((row) => row.batch_key));
+  return new Map(rows.map((row) => [row.batch_key, Number(row.file_count)]));
 }
 
 async function getQuotaPruningCandidates(task) {
@@ -895,6 +898,7 @@ async function enforceAppBackupRetention(owner, appname) {
         )
     `, [owner, appname]);
     const batches = groupBackupTasksByAge(tasks);
+    if (batches.length <= limit) return;
     // A component that never registered has no task row, so until the run is
     // marked done its siblings look like a complete backup. Leave the newest
     // automatic run out: it neither counts nor replaces anything.
@@ -910,7 +914,7 @@ async function enforceAppBackupRetention(owner, appname) {
     const longTerm = selectLongTermBatches(
       batches,
       getLongTermOptions(),
-      await getConfirmedRunKeys(tasks),
+      await getConfirmedRuns(tasks),
     );
     const excess = batches.slice(0, Math.max(0, batches.length - limit))
       .filter((batch) => !longTerm.has(batch));
@@ -959,22 +963,24 @@ async function ensureUserQuotaForDownloadedTask(task) {
     const bytesNeeded = usedBytes - quotaLimit;
     const candidates = await getQuotaPruningCandidates(task);
     const pruningPlan = planBackupPruning(candidates, bytesNeeded);
-    // A run that is not marked done may be missing components, so it does not
-    // stand in for an app's latest or long-term copy. The current task's own run
-    // is already left out of the candidates.
-    const unfinished = await dbCli.execute(
-      "SELECT appname FROM automatic_backups WHERE status IS NULL OR status <> 'done'",
-    );
-    const unconfirmed = new Set(unfinished.map((row) => row.appname));
-    if (task.backup_type === 'automatic') unconfirmed.delete(task.appname);
-    const batches = orderBatchesForQuotaPruning(candidates, getLongTermOptions(), {
-      unconfirmed,
-      confirmed: await getConfirmedRunKeys(candidates),
-    });
-
     if (!pruningPlan.canReclaim) {
       log.warn(`Quota pruning cannot fit task ${task.taskId}: need=${bytesNeeded} bytes, reclaimable=${pruningPlan.reclaimableBytes} bytes`);
       return false;
+    }
+
+    let batches;
+    try {
+      batches = orderBatchesForQuotaPruning(
+        candidates,
+        getLongTermOptions(),
+        await getConfirmedRuns(candidates),
+      );
+    } catch (error) {
+      // Without the order nothing is safe to remove, and the backup being
+      // uploaded has not failed: try it again later.
+      const deferral = new Error(`Could not order backups for quota pruning: ${getErrorMessage(error)}`);
+      deferral.deferWithoutFailure = true;
+      throw deferral;
     }
 
     log.info(`Quota pruning for task ${task.taskId}: used=${usedBytes}, limit=${quotaLimit}, need=${bytesNeeded}, candidateBatches=${batches.length}`);
@@ -3235,6 +3241,7 @@ module.exports = {
     checkExpiredApps,
     removeBackupFromRemoteHost,
     enforceAppBackupRetention,
+    ensureUserQuotaForDownloadedTask,
     resolveBackupProfiles,
     canRetryOnPrimary,
     processAutomaticBackupInternal,

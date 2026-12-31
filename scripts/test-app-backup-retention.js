@@ -7,7 +7,9 @@ const { testHooks } = require('../src/services/backupService');
 async function main() {
   const originalRemove = fluxDrive.removeFileVerified;
   const originalInfo = log.info;
+  const originalWarn = log.warn;
   const originalLimit = config.maxUploadedBackupsPerApp;
+  const originalQuota = config.quotaPerUser;
   const removed = [];
   const marked = [];
   let failRemoval = false;
@@ -37,6 +39,7 @@ async function main() {
     return { status: 'success' };
   };
   log.info = () => {};
+  log.warn = () => {};
   try {
     config.maxUploadedBackupsPerApp = 7;
     await testHooks.enforceAppBackupRetention('owner-a', 'app-a');
@@ -65,7 +68,7 @@ async function main() {
         if (sql.includes('FROM automatic_backups')) return [{ status }];
         if (sql.includes('FROM backup_activity_events')) {
           return tasks.filter((task) => !unrecorded.has(task.taskId))
-            .map((task) => ({ batch_key: `automatic:app-a:${task.timestamp}` }));
+            .map((task) => ({ batch_key: `automatic:app-a:${task.timestamp}`, file_count: 1 }));
         }
         assert(sql.includes('retained.backup_type'));
         return tasks;
@@ -131,12 +134,91 @@ async function main() {
     }
     assert(tasks.some((task) => task.taskId === 31));
     assert(!tasks.some((task) => task.taskId === 30));
+    // Over quota: the events table also holds file rows under the same batch key,
+    // which must not pass for a successful run.
+    const GiB = 1024 ** 3;
+    const at = (dayNumber) => (1364 * 15 + dayNumber) * day;
+    let stored = [];
+    let events = [];
+    let failLookup = false;
+    const quotaRemoved = [];
+    const automatic = (dayNumber, component = 'x') => ({
+      taskId: `${dayNumber}${component}`,
+      appname: 'app-a',
+      timestamp: at(dayNumber),
+      hash: `hash-${dayNumber}${component}`,
+      filesize: 5 * GiB,
+      backup_type: 'automatic',
+    });
+    const event = (dayNumber, kind, outcome, files) => ({
+      batch_key: `automatic:app-a:${at(dayNumber)}`, event_kind: kind, outcome, file_count: files,
+    });
+    testHooks.setDatabaseForTests({
+      execute: async (sql, params) => {
+        if (sql.includes('SUM(filesize)')) {
+          return [{ totalUsed: stored.reduce((total, task) => total + task.filesize, 0) }];
+        }
+        if (sql.includes('FROM backup_activity_events')) {
+          if (failLookup) throw new Error('lookup timed out');
+          return events.filter((row) => params.includes(row.batch_key)
+            && (!sql.includes("event_kind = 'run'") || row.event_kind === 'run')
+            && (!sql.includes("outcome = 'success'") || row.outcome === 'success'));
+        }
+        assert(sql.includes("retained_task.backup_type = 'automatic'"));
+        assert(sql.includes('retained_task.backup_type\n'));
+        return stored;
+      },
+      softRemoveTask: async (id) => {
+        quotaRemoved.push(id);
+        stored = stored.filter((task) => task.taskId !== id);
+        return { affectedRows: 1 };
+      },
+    });
+    // Days 1 and 16 are long-term, day 17 is ordinary, day 18 is the last good
+    // run and day 19 a half run that only left a file event.
+    const seed = () => {
+      stored = [1, 16, 17, 18, 19].map((dayNumber) => automatic(dayNumber));
+      events = [1, 16, 17, 18].map((dayNumber) => event(dayNumber, 'run', 'success', 1));
+      events.push(event(19, 'file', 'success', 1), event(19, 'run', 'failed', 0));
+      quotaRemoved.length = 0;
+    };
+    const upload = {
+      taskId: 'new', owner: 'owner-a', appname: 'app-b', timestamp: at(20), filesize: 1,
+    };
+    const prune = async (quota) => {
+      seed();
+      config.quotaPerUser = quota;
+      assert.strictEqual(await testHooks.ensureUserQuotaForDownloadedTask(upload), true);
+      return quotaRemoved.slice();
+    };
+    assert.deepStrictEqual(await prune(20), ['17x']);
+    assert.deepStrictEqual(await prune(10), ['17x', '1x', '16x']);
+    // A failed lookup removes nothing and does not count against the upload.
+    seed();
+    failLookup = true;
+    config.quotaPerUser = 20;
+    await assert.rejects(
+      testHooks.ensureUserQuotaForDownloadedTask(upload),
+      (error) => error.deferWithoutFailure === true,
+    );
+    assert.deepStrictEqual(quotaRemoved, []);
+    // Nothing to reclaim: the lookup is not even made.
+    stored = [];
+    testHooks.setDatabaseForTests({
+      execute: async (sql) => {
+        assert(!sql.includes('backup_activity_events'));
+        return sql.includes('SUM(filesize)') ? [{ totalUsed: 30 * GiB }] : [];
+      },
+    });
+    assert.strictEqual(await testHooks.ensureUserQuotaForDownloadedTask(upload), false);
     config.maxUploadedBackupsPerApp = 0;
     await assert.rejects(testHooks.enforceAppBackupRetention('owner-a', 'app-a'), /positive integer/);
   } finally {
     config.maxUploadedBackupsPerApp = originalLimit;
+    config.quotaPerUser = originalQuota;
     fluxDrive.removeFileVerified = originalRemove;
     log.info = originalInfo;
+    log.warn = originalWarn;
     testHooks.setDatabaseForTests(null);
   }
   console.log('App backup retention tests passed');

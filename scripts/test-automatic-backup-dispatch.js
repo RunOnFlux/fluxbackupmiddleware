@@ -85,6 +85,60 @@ async function testOneLocationGoesToThePrimary(appname, component, repotag, seco
   }
 }
 
+// Retention runs once the success record exists: run earlier, the new backup
+// could not yet take its place.
+async function testRetentionFollowsTheSuccessRecord() {
+  const originals = { ...fluxOS };
+  const originalConcurrency = config.maxConcurrentTasks;
+  const order = [];
+  let token;
+  testHooks.setDatabaseForTests({
+    async execute(sql, params = []) {
+      if (sql.includes('FROM tasks retained')) { order.push('retention'); return []; }
+      if (sql.includes('INTO backup_activity_events')) {
+        if (params.includes('run') && params.includes('success')) order.push('success record');
+        return { affectedRows: 1 };
+      }
+      if (sql.includes('FROM automatic_backups') && sql.includes('SELECT *')) {
+        return [{
+          id: 9, appname: 'app-a', components: ['app'], status: 'done', last_backup_timestamp: 0, is_marketplace: 1,
+        }];
+      }
+      if (sql.includes('SET dispatch_token')) { [token] = params; return { affectedRows: 1 }; }
+      if (sql.includes('SELECT id')) return [{ id: 9, dispatch_token: token }];
+      return sql.trim().startsWith('SELECT') ? [] : { affectedRows: 1 };
+    },
+    addNewTask: async () => ({ insertId: 1 }),
+    getTask: async () => ({
+      taskId: 1, owner: 'owner', finishTime: 1, uploaded: 1, fails: 0, status: { state: 'finished' },
+    }),
+  });
+  try {
+    config.maxConcurrentTasks = 0;
+    fluxOS.isAppExpiredInGlobalSpecs = async () => false;
+    fluxOS.getSecondaryNodeSelection = async () => ({ node: '10.0.0.2:16127', diagnostics: [] });
+    fluxOS.getAppOwnerDetailed = async () => ({ owner: 'owner', diagnostics: [] });
+    fluxOS.getAppExpireHeight = async () => 1;
+    fluxOS.verifyAppOwner = async () => true;
+    fluxOS.createBackupTaskWithTeamCredentials = async () => ({
+      status: 'completed',
+      totalComponents: 1,
+      diagnostics: [],
+      components: [{
+        component: 'app',
+        host: 'https://10-0-0-2-16127.node.api.runonflux.io/backup/downloadlocalfile/x/app-a',
+        backups: { name: 'backup_app.tar.gz', create: '1790000000000', size: '1' },
+      }],
+    });
+    assert.strictEqual(await testHooks.processAutomaticBackupInternal(), true);
+    assert.deepStrictEqual(order, ['success record', 'retention']);
+  } finally {
+    config.maxConcurrentTasks = originalConcurrency;
+    Object.assign(fluxOS, originals);
+    testHooks.setDatabaseForTests(null);
+  }
+}
+
 async function main() {
   log.error = () => {};
   log.warn = () => {};
@@ -101,6 +155,8 @@ async function main() {
   assert.deepStrictEqual(withSecondary.map((attempt) => attempt.onPrimary), [false, false, false], 'a secondary that fails keeps the last attempt');
   const zomboid = await testOneLocationGoesToThePrimary('projectzomboid1790000000000', 'projectzomboid', 'danixu86/project-zomboid-dedicated-server:latest');
   assert.deepStrictEqual(zomboid, [], 'a profile that is not safe there never reaches the primary');
+
+  await testRetentionFollowsTheSuccessRecord();
 
   const now = Date.parse('2026-08-21T10:00:00.000Z');
   const claimed = await testHooks.claimNextAutomaticBackup(

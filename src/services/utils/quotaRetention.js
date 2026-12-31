@@ -63,13 +63,20 @@ function timestampMs(value) {
   return time < 100000000000 ? time * 1000 : time;
 }
 
+// Recorded as successful, and still holding every file it stored then.
+function isConfirmed(batch, confirmed) {
+  const key = `automatic:${batch.appname}:${batch.timestamp}`;
+  return confirmed.has(key) && batch.tasks.length >= confirmed.get(key);
+}
+
 /**
  * The long-term copies of one app: the first confirmed automatic run of each of
- * the most recent periods that have one. It depends only on the timestamps, so a copy is
- * replaced by a newer one and never dropped just for being old.
+ * the most recent periods that have one. It depends only on the timestamps, so
+ * a copy is replaced by a newer one and never dropped just for being old.
  *
  * @param {object[]} batches - Runs of a single app, oldest first.
- * @param {Set<string>} confirmed - `automatic:<app>:<timestamp>` of good runs.
+ * @param {Map<string, number>} confirmed - `automatic:<app>:<timestamp>` of good
+ *   runs, with the number of files each stored.
  * @returns {Set<object>} The runs to keep beyond the newest ones.
  */
 function selectLongTermBatches(batches, { periodDays, periods }, confirmed) {
@@ -82,23 +89,22 @@ function selectLongTermBatches(batches, { periodDays, periods }, confirmed) {
   const periodMs = periodDays * 24 * 60 * 60 * 1000;
   const firstOfPeriod = new Map();
   batches
-    .filter((batch) => confirmed.has(`automatic:${batch.appname}:${batch.timestamp}`)
+    .filter((batch) => isConfirmed(batch, confirmed)
       && batch.tasks.every((task) => task.backup_type === 'automatic'))
     .forEach((batch) => {
       const period = Math.floor(timestampMs(batch.timestamp) / periodMs);
       if (!firstOfPeriod.has(period)) firstOfPeriod.set(period, batch);
     });
-  return new Set(periods ? Array.from(firstOfPeriod.values()).slice(-periods) : []);
+  const newest = Array.from(firstOfPeriod.keys()).sort((first, second) => first - second);
+  return new Set(periods ? newest.slice(-periods).map((period) => firstOfPeriod.get(period)) : []);
 }
 
 /**
  * Order in which an owner over quota loses automatic runs: ordinary ones oldest
- * first, then the long-term copies, then the
- * latest run of each app. For the
- * apps in `unconfirmed`, the newest run may be incomplete: the one before it is
- * protected as the latest too, and the newest takes no long-term place.
+ * first, then the long-term copies, then the latest runs of each app. The latest
+ * are the newest run and the newest confirmed one, which differ after a half run.
  */
-function orderBatchesForQuotaPruning(tasks, options, { unconfirmed = new Set(), confirmed }) {
+function orderBatchesForQuotaPruning(tasks, options, confirmed) {
   const batches = groupBackupTasksByAge(tasks);
   const byApp = new Map();
   const rank = new Map();
@@ -106,13 +112,11 @@ function orderBatchesForQuotaPruning(tasks, options, { unconfirmed = new Set(), 
     if (!byApp.has(batch.appname)) byApp.set(batch.appname, []);
     byApp.get(batch.appname).push(batch);
   });
-  byApp.forEach((allBatches, appname) => {
-    // The newest may also be a good backup, after a run that left nothing
-    // behind, so it stays protected either way.
-    const settled = unconfirmed.has(appname) ? allBatches.slice(0, -1) : allBatches;
-    selectLongTermBatches(settled, options, confirmed).forEach((batch) => rank.set(batch, 1));
-    if (settled.length) rank.set(settled[settled.length - 1], 2);
-    rank.set(allBatches[allBatches.length - 1], 2);
+  byApp.forEach((appBatches) => {
+    selectLongTermBatches(appBatches, options, confirmed).forEach((batch) => rank.set(batch, 1));
+    const lastConfirmed = appBatches.filter((batch) => isConfirmed(batch, confirmed)).pop();
+    if (lastConfirmed) rank.set(lastConfirmed, 2);
+    rank.set(appBatches[appBatches.length - 1], 2);
   });
   // The sort is stable, so each rank stays oldest first.
   return batches.sort((first, second) => (rank.get(first) || 0) - (rank.get(second) || 0));
