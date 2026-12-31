@@ -56,7 +56,7 @@ function planBackupPruning(tasks, bytesNeeded) {
   };
 }
 
-// Task timestamps are stored in seconds or milliseconds, depending on the sender.
+// Task timestamps are in milliseconds; seconds are tolerated, as in adminData.
 function timestampMs(value) {
   const time = Number(value);
   return time < 100000000000 ? time * 1000 : time;
