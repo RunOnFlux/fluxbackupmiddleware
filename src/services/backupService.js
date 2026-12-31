@@ -2577,17 +2577,25 @@ const PRIMARY_FALLBACK_STAGES = ['node_selection', 'node_auth', 'create_backup']
 
 /**
  * Whether the last attempt goes to the primary: only for an app whose every
- * component has a backup profile marked `primarySafe`, whose partial archive
- * is taken without stopping the server and cannot be caught half-way through
- * a save there, and only after a failure of the secondary node. A file that
- * the node made but that could not be queued would fail on the primary the
- * same way; one the node never made is the node's failure.
+ * component has a backup profile marked `primarySafe` or `primaryDeep`, whose
+ * partial archive is taken without stopping the server, and only after the
+ * attempt before it failed to select a secondary, to log in on it or to have
+ * it make the archive. A file that the node made but that could not be queued
+ * would fail on the primary the same way; one the node never made is the
+ * node's failure.
+ *
+ * A `primaryDeep` profile goes there only when every earlier attempt failed to
+ * select a secondary (an app with one running location, or FDM or the location
+ * API unable to name one). Once a secondary was tried, the last attempt stays on
+ * it, which can still fall back to the full backup.
  */
-function canRetryOnPrimary(componentProfiles, lastFailure) {
+function canRetryOnPrimary(componentProfiles, lastFailure, failures = [lastFailure]) {
   return Boolean(componentProfiles)
-    && Object.values(componentProfiles).every((profile) => profile && profile.primarySafe === true)
+    && Object.values(componentProfiles).every((profile) => profile && (profile.primarySafe === true || profile.primaryDeep === true))
     && Boolean(lastFailure)
     && PRIMARY_FALLBACK_STAGES.includes(lastFailure.stage)
+    && (failures.every((failure) => failure.stage === 'node_selection')
+      || Object.values(componentProfiles).every((profile) => profile.primarySafe === true))
     && (lastFailure.taskFailures || []).every((failure) => failure.nodeSide === true);
 }
 
@@ -2673,7 +2681,7 @@ async function processAutomaticBackupInternal() {
     while (retryCount < maxRetries) {
       const attemptDiagnostics = [];
       const onPrimary = retryCount === maxRetries - 1
-        && canRetryOnPrimary(componentProfiles, lastFailure);
+        && canRetryOnPrimary(componentProfiles, lastFailure, failureAttempts);
       try {
         let nodeAddress;
         if (onPrimary) {
@@ -3165,6 +3173,7 @@ module.exports = {
     enforceAppBackupRetention,
     resolveBackupProfiles,
     canRetryOnPrimary,
+    processAutomaticBackupInternal,
     checkpointComponent,
     claimNextAutomaticBackup,
     persistAutomaticBackupCompletion,
