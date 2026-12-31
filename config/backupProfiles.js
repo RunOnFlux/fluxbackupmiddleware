@@ -1192,11 +1192,11 @@ module.exports = [
     // (2026-10-18) that was 4.47 GB of backups and 146 MB of logs beside an
     // 839 MB world.
     id: 'zomboid-world',
-    // Measured 2026-12-30 in local Docker on runonflux/zomboid-server-flux:b42
-    // with nobody on: 13 of 13 attempts accepted, restores load. The map's
-    // folders stay empty then, so a played world is not measured: neither how
-    // often it is written nor whether it fits the comparison's limits, past
-    // which the attempt is refused.
+    // Measured 2026-12-30 (before the retry change) in local Docker on
+    // runonflux/zomboid-server-flux:b42 with nobody on: 13 of 13 attempts
+    // accepted, restores load. Not measured: Build 41, danixu86's image, and a
+    // played world (the map's folders stay empty with nobody on), so neither
+    // how often it is written nor whether it fits the comparison's limits.
     primaryDeep: true,
     // As in the hub's catalogue.
     match: { name: 'zomboid', repotag: 'zomboid', component: '^projectzomboid' },
