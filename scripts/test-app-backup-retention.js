@@ -204,10 +204,14 @@ async function main() {
     };
     await assert.rejects(prune(20), (error) => error.deferWithoutFailure === true);
     assert.deepStrictEqual(quotaRemoved, []);
-    // A fault that lasts ends up counting against the upload.
+    // A fault that lasts does not cost the new backup: pruning goes on.
     const originalDeferralLimit = config.quotaDeferralLimitMs;
     config.quotaDeferralLimitMs = 0;
-    await assert.rejects(prune(20), (error) => error.deferWithoutFailure === false);
+    assert.deepStrictEqual(await prune(20), ['1x']);
+    fluxDrive.removeFileVerified = async () => ({ status: 'success' });
+    failLookup = true;
+    assert.deepStrictEqual(await prune(20), ['1x']);
+    failLookup = false;
     config.quotaDeferralLimitMs = originalDeferralLimit;
     // A failed lookup removes nothing and does not count against the upload.
     seed();
