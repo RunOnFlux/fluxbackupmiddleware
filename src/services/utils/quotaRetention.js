@@ -56,7 +56,61 @@ function planBackupPruning(tasks, bytesNeeded) {
   };
 }
 
+// Task timestamps are stored in seconds or milliseconds, depending on the sender.
+function timestampMs(value) {
+  const time = Number(value);
+  return time < 100000000000 ? time * 1000 : time;
+}
+
+/**
+ * The long-term copies of one app: the first automatic run of each of the most
+ * recent periods that have one. It depends only on the timestamps, so a copy is
+ * replaced by a newer one and never dropped just for being old.
+ *
+ * @param {object[]} batches - Runs of a single app, oldest first.
+ * @returns {Set<object>} The runs to keep beyond the newest ones.
+ */
+function selectLongTermBatches(batches, { periodDays, periods }) {
+  if (!Number.isInteger(periodDays) || periodDays < 1) {
+    throw new Error('longTermBackupPeriodDays must be a positive integer');
+  }
+  if (!Number.isInteger(periods) || periods < 0) {
+    throw new Error('longTermBackupPeriods must be zero or a positive integer');
+  }
+  const periodMs = periodDays * 24 * 60 * 60 * 1000;
+  const firstOfPeriod = new Map();
+  batches
+    .filter((batch) => batch.tasks.every((task) => task.backup_type === 'automatic'))
+    .forEach((batch) => {
+      const period = Math.floor(timestampMs(batch.timestamp) / periodMs);
+      if (!firstOfPeriod.has(period)) firstOfPeriod.set(period, batch);
+    });
+  return new Set(periods ? Array.from(firstOfPeriod.values()).slice(-periods) : []);
+}
+
+/**
+ * Order in which an owner over quota loses automatic runs: ordinary ones oldest
+ * first, then the long-term copies, then the latest run of each app.
+ */
+function orderBatchesForQuotaPruning(tasks, options) {
+  const batches = groupBackupTasksByAge(tasks);
+  const byApp = new Map();
+  batches.forEach((batch) => {
+    if (!byApp.has(batch.appname)) byApp.set(batch.appname, []);
+    byApp.get(batch.appname).push(batch);
+  });
+  const rank = new Map();
+  byApp.forEach((appBatches) => {
+    selectLongTermBatches(appBatches, options).forEach((batch) => rank.set(batch, 1));
+    rank.set(appBatches[appBatches.length - 1], 2);
+  });
+  // The sort is stable, so each rank stays oldest first.
+  return batches.sort((first, second) => (rank.get(first) || 0) - (rank.get(second) || 0));
+}
+
 module.exports = {
   groupBackupTasksByAge,
   planBackupPruning,
+  selectLongTermBatches,
+  orderBatchesForQuotaPruning,
 };

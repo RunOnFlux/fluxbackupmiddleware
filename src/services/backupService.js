@@ -27,6 +27,8 @@ const {
 const {
   groupBackupTasksByAge,
   planBackupPruning,
+  selectLongTermBatches,
+  orderBatchesForQuotaPruning,
 } = require('./utils/quotaRetention');
 
 let dbCli = null;
@@ -816,10 +818,18 @@ function runUserQuotaOperation(owner, operation) {
   });
 }
 
+function getLongTermOptions() {
+  return {
+    periodDays: Number(config.longTermBackupPeriodDays),
+    periods: Number(config.longTermBackupPeriods),
+  };
+}
+
 async function getQuotaPruningCandidates(task) {
   return dbCli.execute(`
     SELECT retained_task.taskId, retained_task.appname, retained_task.timestamp,
-      retained_task.hash, retained_task.filename, retained_task.filesize
+      retained_task.hash, retained_task.filename, retained_task.filesize,
+      retained_task.backup_type
     FROM tasks AS retained_task
     WHERE retained_task.owner = ?
     AND retained_task.backup_type = 'automatic'
@@ -852,7 +862,7 @@ async function enforceAppBackupRetention(owner, appname) {
     }
     const tasks = await dbCli.execute(`
       SELECT retained.taskId, retained.appname, retained.timestamp, retained.hash,
-        retained.filesize
+        retained.filesize, retained.backup_type
       FROM tasks retained
       WHERE retained.owner = ? AND retained.appname = ?
         AND retained.uploaded = 1 AND retained.finishTime > 0
@@ -867,7 +877,9 @@ async function enforceAppBackupRetention(owner, appname) {
         )
     `, [owner, appname]);
     const batches = groupBackupTasksByAge(tasks);
-    const excess = batches.slice(0, Math.max(0, batches.length - limit));
+    const longTerm = selectLongTermBatches(batches, getLongTermOptions());
+    const excess = batches.slice(0, Math.max(0, batches.length - limit))
+      .filter((batch) => !longTerm.has(batch));
     for (let i = 0; i < excess.length; i += 1) {
       const batch = excess[i];
       for (let j = 0; j < batch.tasks.length; j += 1) {
@@ -913,7 +925,7 @@ async function ensureUserQuotaForDownloadedTask(task) {
     const bytesNeeded = usedBytes - quotaLimit;
     const candidates = await getQuotaPruningCandidates(task);
     const pruningPlan = planBackupPruning(candidates, bytesNeeded);
-    const batches = groupBackupTasksByAge(candidates);
+    const batches = orderBatchesForQuotaPruning(candidates, getLongTermOptions());
 
     if (!pruningPlan.canReclaim) {
       log.warn(`Quota pruning cannot fit task ${task.taskId}: need=${bytesNeeded} bytes, reclaimable=${pruningPlan.reclaimableBytes} bytes`);
@@ -923,7 +935,7 @@ async function ensureUserQuotaForDownloadedTask(task) {
     log.info(`Quota pruning for task ${task.taskId}: used=${usedBytes}, limit=${quotaLimit}, need=${bytesNeeded}, candidateBatches=${batches.length}`);
     for (let batchIndex = 0; batchIndex < batches.length && usedBytes > quotaLimit; batchIndex += 1) {
       const batch = batches[batchIndex];
-      log.info(`Removing oldest automatic backup batch: app=${batch.appname}, timestamp=${batch.timestamp}, files=${batch.tasks.length}, size=${batch.totalBytes}`);
+      log.info(`Removing automatic backup batch: app=${batch.appname}, timestamp=${batch.timestamp}, files=${batch.tasks.length}, size=${batch.totalBytes}`);
 
       for (let taskIndex = 0; taskIndex < batch.tasks.length; taskIndex += 1) {
         const oldTask = batch.tasks[taskIndex];

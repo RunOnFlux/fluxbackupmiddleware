@@ -2,6 +2,8 @@ const assert = require('assert');
 const {
   groupBackupTasksByAge,
   planBackupPruning,
+  selectLongTermBatches,
+  orderBatchesForQuotaPruning,
 } = require('../src/services/utils/quotaRetention');
 
 const tasks = [
@@ -40,5 +42,35 @@ assert.strictEqual(impossiblePlan.batches.length, 0);
 assert.strictEqual(impossiblePlan.reclaimableBytes, 150);
 
 assert.deepStrictEqual(planBackupPruning(tasks, 0).batches, []);
+
+const day = 24 * 60 * 60;
+const start = 118 * 15 * day; // first second of a 15 day period
+const options = { periodDays: 15, periods: 2 };
+const run = (appname, dayNumber, type = 'automatic', scale = 1) => ({
+  appname, timestamp: (start + dayNumber * day) * scale, backup_type: type, filesize: 1,
+});
+const dayOf = (batch) => (Number(batch.timestamp) - start) / day;
+
+const history = [run('app-a', 0, 'manual'), run('app-a', 1), run('app-a', 2), run('app-a', 16), run('app-a', 17), run('app-a', 31)];
+assert.deepStrictEqual(
+  Array.from(selectLongTermBatches(groupBackupTasksByAge(history), options)).map(dayOf),
+  [16, 31],
+);
+const inMilliseconds = [run('app-a', 1, 'automatic', 1000), run('app-a', 2, 'automatic', 1000), run('app-a', 16, 'automatic', 1000)];
+assert.deepStrictEqual(
+  Array.from(selectLongTermBatches(groupBackupTasksByAge(inMilliseconds), options))
+    .map((batch) => batch.timestamp),
+  [inMilliseconds[0].timestamp, inMilliseconds[2].timestamp],
+);
+assert.strictEqual(selectLongTermBatches(groupBackupTasksByAge(history), { periodDays: 15, periods: 0 }).size, 0);
+assert.throws(() => selectLongTermBatches([], { periodDays: 0, periods: 2 }), /positive integer/);
+
+assert.deepStrictEqual(
+  orderBatchesForQuotaPruning([
+    run('app-a', 1), run('app-a', 2), run('app-a', 16), run('app-a', 17), run('app-a', 18),
+    run('app-b', 0),
+  ], options).map((batch) => [batch.appname, dayOf(batch)]),
+  [['app-a', 2], ['app-a', 17], ['app-a', 1], ['app-a', 16], ['app-b', 0], ['app-a', 18]],
+);
 
 console.log('Quota retention tests passed');

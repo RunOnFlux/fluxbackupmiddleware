@@ -51,6 +51,44 @@ async function main() {
     failRemoval = false;
     await testHooks.enforceAppBackupRetention('owner-a', 'app-a');
     assert.deepStrictEqual(marked, [2, 3, 4, 5, 6, 7]);
+    // A year of daily automatic runs, one task per day, pruned after each run.
+    failRemoval = false;
+    config.maxUploadedBackupsPerApp = 7;
+    const day = 24 * 60 * 60;
+    const start = 1767225600;
+    tasks = [];
+    testHooks.setDatabaseForTests({
+      execute: async (sql) => {
+        assert(sql.includes('retained.backup_type'));
+        return tasks;
+      },
+      softRemoveTask: async (id) => {
+        tasks = tasks.filter((task) => task.taskId !== id);
+        return { affectedRows: 1 };
+      },
+    });
+    for (let index = 0; index < 365; index += 1) {
+      tasks.push({
+        taskId: index,
+        appname: 'app-a',
+        timestamp: start + index * day,
+        hash: `hash-${index}`,
+        backup_type: 'automatic',
+      });
+      // eslint-disable-next-line no-await-in-loop
+      await testHooks.enforceAppBackupRetention('owner-a', 'app-a');
+      const oldestAge = index - Math.min(...tasks.map((task) => task.taskId));
+      assert(tasks.length <= 9);
+      assert(oldestAge < 30, `oldest is ${oldestAge} days on day ${index}`);
+      if (index >= 30) assert(oldestAge >= 15, `oldest is ${oldestAge} days on day ${index}`);
+      for (let age = 0; age < Math.min(7, index + 1); age += 1) {
+        assert(tasks.some((task) => task.taskId === index - age));
+      }
+    }
+    // Backups stop: repeated sweeps never remove anything for being old.
+    const kept = tasks.length;
+    await testHooks.enforceAppBackupRetention('owner-a', 'app-a');
+    assert.strictEqual(tasks.length, kept);
     config.maxUploadedBackupsPerApp = 0;
     await assert.rejects(testHooks.enforceAppBackupRetention('owner-a', 'app-a'), /positive integer/);
   } finally {

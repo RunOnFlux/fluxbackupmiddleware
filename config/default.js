@@ -19,6 +19,9 @@ module.exports = {
   backupDownloadTimeoutMs: 2 * 60 * 60 * 1000,
   quotaPerUser: 20, // GiB
   maxUploadedBackupsPerApp: 7, // Completed runs per owner/app, including all components
+  // Kept beyond the runs above: the first automatic run of each of the last periods.
+  longTermBackupPeriodDays: 15,
+  longTermBackupPeriods: 2,
   automaticBackupSchedule: {
     standardIntervalHours: 7 * 24,
     marketplaceIntervalHours: 24,
