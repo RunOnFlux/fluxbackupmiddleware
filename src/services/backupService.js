@@ -825,6 +825,21 @@ function getLongTermOptions() {
   };
 }
 
+/**
+ * Runs recorded as successful. Only these may take a long-term place: a half
+ * run left by a timeout or a restart has task rows but no such record.
+ */
+async function getConfirmedRunKeys(appnames) {
+  if (!appnames.length) return new Set();
+  const rows = await dbCli.execute(
+    `SELECT batch_key FROM backup_activity_events
+     WHERE event_kind = 'run' AND outcome = 'success'
+       AND appname IN (${appnames.map(() => '?').join(', ')})`,
+    appnames,
+  );
+  return new Set(rows.map((row) => row.batch_key));
+}
+
 async function getQuotaPruningCandidates(task) {
   return dbCli.execute(`
     SELECT retained_task.taskId, retained_task.appname, retained_task.timestamp,
@@ -832,7 +847,7 @@ async function getQuotaPruningCandidates(task) {
       retained_task.backup_type
     FROM tasks AS retained_task
     WHERE retained_task.owner = ?
-    AND retained_task.backup_type IN ('automatic', 'automatic_failed')
+    AND retained_task.backup_type = 'automatic'
     AND retained_task.uploaded = 1
     AND retained_task.removedFromFluxdrive = 0
     AND retained_task.finishTime > 0
@@ -890,7 +905,11 @@ async function enforceAppBackupRetention(owner, appname) {
         .some((task) => task.backup_type === 'automatic')).lastIndexOf(true);
       if (unconfirmed >= 0) batches.splice(unconfirmed, 1);
     }
-    const longTerm = selectLongTermBatches(batches, getLongTermOptions());
+    const longTerm = selectLongTermBatches(
+      batches,
+      getLongTermOptions(),
+      await getConfirmedRunKeys([appname]),
+    );
     const excess = batches.slice(0, Math.max(0, batches.length - limit))
       .filter((batch) => !longTerm.has(batch));
     for (let i = 0; i < excess.length; i += 1) {
@@ -946,7 +965,12 @@ async function ensureUserQuotaForDownloadedTask(task) {
     );
     const unconfirmed = new Set(unfinished.map((row) => row.appname));
     if (task.backup_type === 'automatic') unconfirmed.delete(task.appname);
-    const batches = orderBatchesForQuotaPruning(candidates, getLongTermOptions(), unconfirmed);
+    const batches = orderBatchesForQuotaPruning(candidates, getLongTermOptions(), {
+      unconfirmed,
+      confirmed: await getConfirmedRunKeys(
+        Array.from(new Set(candidates.map((candidate) => candidate.appname))),
+      ),
+    });
 
     if (!pruningPlan.canReclaim) {
       log.warn(`Quota pruning cannot fit task ${task.taskId}: need=${bytesNeeded} bytes, reclaimable=${pruningPlan.reclaimableBytes} bytes`);
@@ -1973,35 +1997,14 @@ async function waitForTasksToComplete(taskIds, timeoutMinutes = 60) {
  * @param {Array<number>} taskIds - Task IDs belonging to the incomplete batch
  * @returns {Promise<Object>} - Cleanup counts
  */
-async function cleanupIncompleteAutomaticBackupTasks(taskIds, { missingComponents = false } = {}) {
-  const tasks = [];
-  for (let i = 0; i < taskIds.length; i += 1) {
-    tasks.push(await dbCli.getTask(taskIds[i]));
-  }
-  // Once a component is missing or about to be removed the batch cannot be
-  // complete, so whatever is still running belongs to a failed run. With
-  // nothing lost, a late upload is still the whole backup.
-  const incomplete = missingComponents || tasks.some(
-    (task) => task && (task.finishTime > 0 || task.fails >= TASK_MAX_FAILURES),
-  );
-
-  const markFailed = async (taskId) => {
-    await dbCli.execute(
-      'UPDATE tasks SET backup_type = ? WHERE taskId = ?',
-      ['automatic_failed', taskId],
-    );
-    // A running task saves its whole object, which would undo the mark.
-    const queued = taskQueue.get(Number(taskId));
-    if (queued) queued.backup_type = 'automatic_failed';
-  };
-
+async function cleanupIncompleteAutomaticBackupTasks(taskIds) {
   let removed = 0;
   let failed = 0;
   let inProgress = 0;
 
   for (let i = 0; i < taskIds.length; i += 1) {
     const taskId = taskIds[i];
-    const task = tasks[i];
+    const task = await dbCli.getTask(taskId);
 
     if (!task) {
       failed += 1;
@@ -2011,13 +2014,15 @@ async function cleanupIncompleteAutomaticBackupTasks(taskIds, { missingComponent
 
     const isTerminal = task.finishTime > 0 || task.fails >= TASK_MAX_FAILURES;
     if (!isTerminal) {
-      if (incomplete) await markFailed(taskId);
       inProgress += 1;
       // eslint-disable-next-line no-continue
       continue;
     }
 
-    await markFailed(taskId);
+    await dbCli.execute(
+      'UPDATE tasks SET backup_type = ? WHERE taskId = ?',
+      ['automatic_failed', taskId],
+    );
 
     let artifactCleanupFailed = false;
 
@@ -2885,10 +2890,7 @@ async function processAutomaticBackupInternal() {
 
         if (registrationFailures.length > 0) {
           await waitForTasksToComplete(taskIds, 60);
-          const rollbackResult = await cleanupIncompleteAutomaticBackupTasks(
-            taskIds,
-            { missingComponents: true },
-          );
+          const rollbackResult = await cleanupIncompleteAutomaticBackupTasks(taskIds);
           log.info(`Incomplete batch rollback: ${rollbackResult.removed} task artifacts removed, ${rollbackResult.failed} cleanup failures`);
           throw createBackupFailure(
             summarizeRegistrationFailures(registrationFailures),
@@ -2953,13 +2955,6 @@ async function processAutomaticBackupInternal() {
           } catch (statsError) {
             log.error(`Automatic backup ${appname} is complete, but its activity statistics could not be loaded: ${getErrorMessage(statsError)}`);
           }
-          // The run is confirmed now, so it can take its place among the kept ones.
-          try {
-            await enforceAppBackupRetention(owner, appname);
-          } catch (retentionError) {
-            log.error(`App retention cleanup failed for ${appname}: ${getErrorMessage(retentionError)}`);
-          }
-
           await recordAutomaticRunActivity({
             automaticBackup,
             runStartedAt: automaticRunStartedAt,
@@ -2972,6 +2967,13 @@ async function processAutomaticBackupInternal() {
               ? 'All component tasks completed successfully (profiled backup on the primary)'
               : 'All component tasks completed successfully',
           });
+
+          // The run is confirmed now, so it can take its place among the kept ones.
+          try {
+            await enforceAppBackupRetention(owner, appname);
+          } catch (retentionError) {
+            log.error(`App retention cleanup failed for ${appname}: ${getErrorMessage(retentionError)}`);
+          }
 
           log.info(`Successfully processed automatic backup for ${appname}. Stored ${completedTaskIds.length} canonical tasks.`);
           return true;
@@ -3233,7 +3235,6 @@ module.exports = {
     checkExpiredApps,
     removeBackupFromRemoteHost,
     enforceAppBackupRetention,
-    cleanupIncompleteAutomaticBackupTasks,
     resolveBackupProfiles,
     canRetryOnPrimary,
     processAutomaticBackupInternal,

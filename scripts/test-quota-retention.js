@@ -50,26 +50,28 @@ const run = (appname, dayNumber, type = 'automatic', scale = 1) => ({
   appname, timestamp: (start + dayNumber * day) * scale, backup_type: type, filesize: 1,
 });
 const dayOf = (batch) => (Number(batch.timestamp) - start) / day;
+// Every run is on record as successful unless a test says otherwise.
+const all = { has: () => true };
 
 const history = [run('app-a', 0, 'manual'), run('app-a', 1), run('app-a', 2), run('app-a', 16), run('app-a', 17), run('app-a', 31)];
 assert.deepStrictEqual(
-  Array.from(selectLongTermBatches(groupBackupTasksByAge(history), options)).map(dayOf),
+  Array.from(selectLongTermBatches(groupBackupTasksByAge(history), options, all)).map(dayOf),
   [16, 31],
 );
 const inMilliseconds = [run('app-a', 1, 'automatic', 1000), run('app-a', 2, 'automatic', 1000), run('app-a', 16, 'automatic', 1000)];
 assert.deepStrictEqual(
-  Array.from(selectLongTermBatches(groupBackupTasksByAge(inMilliseconds), options))
+  Array.from(selectLongTermBatches(groupBackupTasksByAge(inMilliseconds), options, all))
     .map((batch) => batch.timestamp),
   [inMilliseconds[0].timestamp, inMilliseconds[2].timestamp],
 );
-assert.strictEqual(selectLongTermBatches(groupBackupTasksByAge(history), { periodDays: 15, periods: 0 }).size, 0);
-assert.throws(() => selectLongTermBatches([], { periodDays: 0, periods: 2 }), /positive integer/);
+assert.strictEqual(selectLongTermBatches(groupBackupTasksByAge(history), { periodDays: 15, periods: 0 }, all).size, 0);
+assert.throws(() => selectLongTermBatches([], { periodDays: 0, periods: 2 }, all), /positive integer/);
 
 assert.deepStrictEqual(
   orderBatchesForQuotaPruning([
     run('app-a', 1), run('app-a', 2), run('app-a', 16), run('app-a', 17), run('app-a', 18),
     run('app-b', 0),
-  ], options).map((batch) => [batch.appname, dayOf(batch)]),
+  ], options, { confirmed: all }).map((batch) => [batch.appname, dayOf(batch)]),
   [['app-a', 2], ['app-a', 17], ['app-a', 1], ['app-a', 16], ['app-b', 0], ['app-a', 18]],
 );
 
@@ -77,19 +79,19 @@ assert.deepStrictEqual(
 assert.deepStrictEqual(
   orderBatchesForQuotaPruning([
     run('app-a', 0), run('app-a', 15), run('app-a', 28), run('app-a', 29), run('app-a', 30),
-  ], options, new Set(['app-a'])).map(dayOf),
+  ], options, { confirmed: all, unconfirmed: new Set(['app-a']) }).map(dayOf),
   [28, 0, 15, 29, 30],
 );
 assert.deepStrictEqual(
-  orderBatchesForQuotaPruning([run('app-a', 0)], options, new Set(['app-a'])).map(dayOf),
+  orderBatchesForQuotaPruning([run('app-a', 0)], options, { confirmed: all, unconfirmed: new Set(['app-a']) }).map(dayOf),
   [0],
 );
 
+// A run with no success record takes no long-term place.
+const onlyDay16 = new Set([`automatic:app-a:${start + 16 * day}`]);
 assert.deepStrictEqual(
-  orderBatchesForQuotaPruning([
-    run('app-a', 0), run('app-a', 15), run('app-a', 16, 'automatic_failed'),
-  ], options).map(dayOf),
-  [16, 0, 15],
+  Array.from(selectLongTermBatches(groupBackupTasksByAge(history), options, onlyDay16)).map(dayOf),
+  [16],
 );
 
 console.log('Quota retention tests passed');

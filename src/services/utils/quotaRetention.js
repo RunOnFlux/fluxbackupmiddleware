@@ -64,14 +64,15 @@ function timestampMs(value) {
 }
 
 /**
- * The long-term copies of one app: the first automatic run of each of the most
- * recent periods that have one. It depends only on the timestamps, so a copy is
+ * The long-term copies of one app: the first confirmed automatic run of each of
+ * the most recent periods that have one. It depends only on the timestamps, so a copy is
  * replaced by a newer one and never dropped just for being old.
  *
  * @param {object[]} batches - Runs of a single app, oldest first.
+ * @param {Set<string>} confirmed - `automatic:<app>:<timestamp>` of good runs.
  * @returns {Set<object>} The runs to keep beyond the newest ones.
  */
-function selectLongTermBatches(batches, { periodDays, periods }) {
+function selectLongTermBatches(batches, { periodDays, periods }, confirmed) {
   if (!Number.isInteger(periodDays) || periodDays < 1) {
     throw new Error('longTermBackupPeriodDays must be a positive integer');
   }
@@ -81,7 +82,8 @@ function selectLongTermBatches(batches, { periodDays, periods }) {
   const periodMs = periodDays * 24 * 60 * 60 * 1000;
   const firstOfPeriod = new Map();
   batches
-    .filter((batch) => batch.tasks.every((task) => task.backup_type === 'automatic'))
+    .filter((batch) => confirmed.has(`automatic:${batch.appname}:${batch.timestamp}`)
+      && batch.tasks.every((task) => task.backup_type === 'automatic'))
     .forEach((batch) => {
       const period = Math.floor(timestampMs(batch.timestamp) / periodMs);
       if (!firstOfPeriod.has(period)) firstOfPeriod.set(period, batch);
@@ -90,31 +92,26 @@ function selectLongTermBatches(batches, { periodDays, periods }) {
 }
 
 /**
- * Order in which an owner over quota loses automatic runs: leftovers of failed
- * runs, then ordinary ones oldest first, then the long-term copies, then the
+ * Order in which an owner over quota loses automatic runs: ordinary ones oldest
+ * first, then the long-term copies, then the
  * latest run of each app. For the
  * apps in `unconfirmed`, the newest run may be incomplete: the one before it is
  * protected as the latest too, and the newest takes no long-term place.
  */
-function orderBatchesForQuotaPruning(tasks, options, unconfirmed = new Set()) {
+function orderBatchesForQuotaPruning(tasks, options, { unconfirmed = new Set(), confirmed }) {
   const batches = groupBackupTasksByAge(tasks);
   const byApp = new Map();
   const rank = new Map();
   batches.forEach((batch) => {
-    // A failed run waiting for cleanup is not a backup: it goes first.
-    if (batch.tasks.every((task) => task.backup_type === 'automatic_failed')) {
-      rank.set(batch, -1);
-      return;
-    }
     if (!byApp.has(batch.appname)) byApp.set(batch.appname, []);
     byApp.get(batch.appname).push(batch);
   });
   byApp.forEach((allBatches, appname) => {
     // The newest may also be a good backup, after a run that left nothing
     // behind, so it stays protected either way.
-    const confirmed = unconfirmed.has(appname) ? allBatches.slice(0, -1) : allBatches;
-    selectLongTermBatches(confirmed, options).forEach((batch) => rank.set(batch, 1));
-    if (confirmed.length) rank.set(confirmed[confirmed.length - 1], 2);
+    const settled = unconfirmed.has(appname) ? allBatches.slice(0, -1) : allBatches;
+    selectLongTermBatches(settled, options, confirmed).forEach((batch) => rank.set(batch, 1));
+    if (settled.length) rank.set(settled[settled.length - 1], 2);
     rank.set(allBatches[allBatches.length - 1], 2);
   });
   // The sort is stable, so each rank stays oldest first.

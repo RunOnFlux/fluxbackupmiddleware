@@ -22,7 +22,7 @@ async function main() {
   }
   testHooks.setDatabaseForTests({
     execute: async (sql, params) => {
-      if (sql.includes('FROM automatic_backups')) return [];
+      if (/FROM (automatic_backups|backup_activity_events)/.test(sql)) return [];
       assert.deepStrictEqual(params, ['owner-a', 'app-a']);
       assert(sql.includes('pending.owner = retained.owner'));
       assert(sql.includes('pending.timestamp = retained.timestamp'));
@@ -59,9 +59,14 @@ async function main() {
     const start = 1767225600;
     tasks = [];
     let status = 'done';
+    const unrecorded = new Set();
     testHooks.setDatabaseForTests({
       execute: async (sql) => {
         if (sql.includes('FROM automatic_backups')) return [{ status }];
+        if (sql.includes('FROM backup_activity_events')) {
+          return tasks.filter((task) => !unrecorded.has(task.taskId))
+            .map((task) => ({ batch_key: `automatic:app-a:${task.timestamp}` }));
+        }
         assert(sql.includes('retained.backup_type'));
         return tasks;
       },
@@ -115,35 +120,17 @@ async function main() {
     status = 'done';
     await testHooks.enforceAppBackupRetention('owner-a', 'app-a');
     assert.deepStrictEqual(tasks.map((task) => task.taskId), [15, 24, 25, 26, 27, 28, 29, 30]);
-    // Rollback with a component still uploading.
-    const marked2 = [];
-    let rows = {};
-    testHooks.setDatabaseForTests({
-      getTask: async (id) => rows[id],
-      execute: async (sql, params) => {
-        if (params[0] === 'automatic_failed') marked2.push(params[1]);
-        return { affectedRows: 1 };
-      },
-      softRemoveTask: async () => ({ affectedRows: 1 }),
-    });
-    const running = { finishTime: 0, fails: 0, uploaded: 0 };
-    const finished = {
-      finishTime: 1, fails: 0, uploaded: 1, hash: 'hash-done',
-    };
-    // Alone, or with nothing lost, the late upload is still a whole backup.
-    rows = { 1: running };
-    await testHooks.cleanupIncompleteAutomaticBackupTasks([1]);
-    rows = { 1: running, 2: running };
-    await testHooks.cleanupIncompleteAutomaticBackupTasks([1, 2]);
-    assert.deepStrictEqual(marked2, []);
-    // A sibling is removed, or a component never registered: it is not.
-    rows = { 1: running, 2: finished };
-    await testHooks.cleanupIncompleteAutomaticBackupTasks([1, 2]);
-    assert.deepStrictEqual(marked2, [1, 2]);
-    marked2.length = 0;
-    rows = { 1: running };
-    await testHooks.cleanupIncompleteAutomaticBackupTasks([1], { missingComponents: true });
-    assert.deepStrictEqual(marked2, [1]);
+    // A half run that stayed behind, with a later good run: it counts among the
+    // newest but never becomes the copy of its period.
+    unrecorded.add(30);
+    tasks = [...before, 30, 31].map(run);
+    for (let dayNumber = 32; dayNumber <= 44; dayNumber += 1) {
+      tasks.push(run(dayNumber));
+      // eslint-disable-next-line no-await-in-loop
+      await testHooks.enforceAppBackupRetention('owner-a', 'app-a');
+    }
+    assert(tasks.some((task) => task.taskId === 31));
+    assert(!tasks.some((task) => task.taskId === 30));
     config.maxUploadedBackupsPerApp = 0;
     await assert.rejects(testHooks.enforceAppBackupRetention('owner-a', 'app-a'), /positive integer/);
   } finally {
