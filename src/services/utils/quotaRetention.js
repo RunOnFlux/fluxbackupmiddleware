@@ -90,19 +90,25 @@ function selectLongTermBatches(batches, { periodDays, periods }) {
 }
 
 /**
- * Order in which an owner over quota loses automatic runs: ordinary ones oldest
- * first, then the long-term copies, then the latest run of each app. For the
+ * Order in which an owner over quota loses automatic runs: leftovers of failed
+ * runs, then ordinary ones oldest first, then the long-term copies, then the
+ * latest run of each app. For the
  * apps in `unconfirmed`, the newest run may be incomplete: the one before it is
  * protected as the latest too, and the newest takes no long-term place.
  */
 function orderBatchesForQuotaPruning(tasks, options, unconfirmed = new Set()) {
   const batches = groupBackupTasksByAge(tasks);
   const byApp = new Map();
+  const rank = new Map();
   batches.forEach((batch) => {
+    // A failed run waiting for cleanup is not a backup: it goes first.
+    if (batch.tasks.every((task) => task.backup_type === 'automatic_failed')) {
+      rank.set(batch, -1);
+      return;
+    }
     if (!byApp.has(batch.appname)) byApp.set(batch.appname, []);
     byApp.get(batch.appname).push(batch);
   });
-  const rank = new Map();
   byApp.forEach((allBatches, appname) => {
     // The newest may also be a good backup, after a run that left nothing
     // behind, so it stays protected either way.

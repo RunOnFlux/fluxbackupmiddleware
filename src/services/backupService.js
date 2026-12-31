@@ -832,7 +832,7 @@ async function getQuotaPruningCandidates(task) {
       retained_task.backup_type
     FROM tasks AS retained_task
     WHERE retained_task.owner = ?
-    AND retained_task.backup_type = 'automatic'
+    AND retained_task.backup_type IN ('automatic', 'automatic_failed')
     AND retained_task.uploaded = 1
     AND retained_task.removedFromFluxdrive = 0
     AND retained_task.finishTime > 0

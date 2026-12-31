@@ -85,4 +85,11 @@ assert.deepStrictEqual(
   [0],
 );
 
+assert.deepStrictEqual(
+  orderBatchesForQuotaPruning([
+    run('app-a', 0), run('app-a', 15), run('app-a', 16, 'automatic_failed'),
+  ], options).map(dayOf),
+  [16, 0, 15],
+);
+
 console.log('Quota retention tests passed');
