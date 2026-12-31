@@ -27,6 +27,8 @@ const {
 const {
   groupBackupTasksByAge,
   planBackupPruning,
+  selectLongTermBatches,
+  orderBatchesForQuotaPruning,
 } = require('./utils/quotaRetention');
 
 let dbCli = null;
@@ -816,10 +818,38 @@ function runUserQuotaOperation(owner, operation) {
   });
 }
 
+function getLongTermOptions() {
+  return {
+    periodDays: Number(config.longTermBackupPeriodDays),
+    periods: Number(config.longTermBackupPeriods),
+  };
+}
+
+/**
+ * The runs among these recorded as successful, with the number of files each one
+ * stored. Only they may take a long-term place: a half run left by a timeout or
+ * a restart has task rows but no such record.
+ *
+ * @returns {Promise<Map<string, number>>} `automatic:<app>:<timestamp>` to files.
+ */
+async function getConfirmedRuns(tasks) {
+  // Looked up by batch_key, which is indexed: the events table is never pruned.
+  const keys = Array.from(new Set(tasks.map((task) => `automatic:${task.appname}:${task.timestamp}`)));
+  if (!keys.length) return new Map();
+  const rows = await dbCli.execute(
+    `SELECT batch_key, file_count FROM backup_activity_events
+     WHERE batch_key IN (${keys.map(() => '?').join(', ')})
+       AND event_kind = 'run' AND outcome = 'success'`,
+    keys,
+  );
+  return new Map(rows.map((row) => [row.batch_key, Number(row.file_count)]));
+}
+
 async function getQuotaPruningCandidates(task) {
   return dbCli.execute(`
     SELECT retained_task.taskId, retained_task.appname, retained_task.timestamp,
-      retained_task.hash, retained_task.filename, retained_task.filesize
+      retained_task.hash, retained_task.filename, retained_task.filesize,
+      retained_task.backup_type
     FROM tasks AS retained_task
     WHERE retained_task.owner = ?
     AND retained_task.backup_type = 'automatic'
@@ -852,12 +882,13 @@ async function enforceAppBackupRetention(owner, appname) {
     }
     const tasks = await dbCli.execute(`
       SELECT retained.taskId, retained.appname, retained.timestamp, retained.hash,
-        retained.filesize
+        retained.filesize, retained.backup_type
       FROM tasks retained
       WHERE retained.owner = ? AND retained.appname = ?
         AND retained.uploaded = 1 AND retained.finishTime > 0
         AND retained.removedFromFluxdrive = 0
         AND retained.hash IS NOT NULL AND retained.hash <> ''
+        AND (retained.backup_type IS NULL OR retained.backup_type <> 'automatic_failed')
         AND NOT EXISTS (
           SELECT 1 FROM tasks pending
           WHERE pending.owner = retained.owner AND pending.appname = retained.appname
@@ -867,7 +898,26 @@ async function enforceAppBackupRetention(owner, appname) {
         )
     `, [owner, appname]);
     const batches = groupBackupTasksByAge(tasks);
-    const excess = batches.slice(0, Math.max(0, batches.length - limit));
+    if (batches.length <= limit) return;
+    // A component that never registered has no task row, so until the run is
+    // marked done its siblings look like a complete backup. Leave the newest
+    // automatic run out: it neither counts nor replaces anything.
+    const [schedule] = await dbCli.execute(
+      'SELECT status FROM automatic_backups WHERE appname = ?',
+      [appname],
+    );
+    if (schedule && schedule.status !== 'done') {
+      const unconfirmed = batches.map((batch) => batch.tasks
+        .some((task) => task.backup_type === 'automatic')).lastIndexOf(true);
+      if (unconfirmed >= 0) batches.splice(unconfirmed, 1);
+    }
+    const longTerm = selectLongTermBatches(
+      batches,
+      getLongTermOptions(),
+      await getConfirmedRuns(tasks),
+    );
+    const excess = batches.slice(0, Math.max(0, batches.length - limit))
+      .filter((batch) => !longTerm.has(batch));
     for (let i = 0; i < excess.length; i += 1) {
       const batch = excess[i];
       for (let j = 0; j < batch.tasks.length; j += 1) {
@@ -899,6 +949,26 @@ async function sweepAppBackupRetention() {
   }
 }
 
+// When each upload was first put off by quota pruning.
+const quotaDeferrals = new Map();
+
+/**
+ * Whether quota pruning may still put this upload off and wait for a fault to
+ * pass. After quotaDeferralLimitMs it goes ahead with what it has, so a lasting
+ * fault never costs the new backup.
+ */
+function mayDeferQuotaPruning(task) {
+  if (!quotaDeferrals.has(task.taskId)) quotaDeferrals.set(task.taskId, Date.now());
+  return Date.now() - quotaDeferrals.get(task.taskId) < config.quotaDeferralLimitMs;
+}
+
+// An error that retries the upload later without counting against it.
+function quotaDeferral(message) {
+  const error = new Error(message);
+  error.deferWithoutFailure = true;
+  return error;
+}
+
 async function ensureUserQuotaForDownloadedTask(task) {
   return runUserQuotaOperation(task.owner, async () => {
     const quotaLimit = getQuotaLimitBytes();
@@ -913,17 +983,31 @@ async function ensureUserQuotaForDownloadedTask(task) {
     const bytesNeeded = usedBytes - quotaLimit;
     const candidates = await getQuotaPruningCandidates(task);
     const pruningPlan = planBackupPruning(candidates, bytesNeeded);
-    const batches = groupBackupTasksByAge(candidates);
-
     if (!pruningPlan.canReclaim) {
       log.warn(`Quota pruning cannot fit task ${task.taskId}: need=${bytesNeeded} bytes, reclaimable=${pruningPlan.reclaimableBytes} bytes`);
       return false;
     }
 
+    let confirmed = new Map();
+    try {
+      confirmed = await getConfirmedRuns(candidates);
+    } catch (error) {
+      const message = `Could not read the successful runs for quota pruning: ${getErrorMessage(error)}`;
+      // The backup being uploaded has not failed: try it again later.
+      if (mayDeferQuotaPruning(task)) throw quotaDeferral(message);
+      log.error(`${message}. Pruning without long-term copies.`);
+    }
+    const batches = orderBatchesForQuotaPruning(candidates, getLongTermOptions(), confirmed);
+
     log.info(`Quota pruning for task ${task.taskId}: used=${usedBytes}, limit=${quotaLimit}, need=${bytesNeeded}, candidateBatches=${batches.length}`);
+    let failedRank = null;
     for (let batchIndex = 0; batchIndex < batches.length && usedBytes > quotaLimit; batchIndex += 1) {
       const batch = batches[batchIndex];
-      log.info(`Removing oldest automatic backup batch: app=${batch.appname}, timestamp=${batch.timestamp}, files=${batch.tasks.length}, size=${batch.totalBytes}`);
+      // A removal that failed must not cost a backup that is worth more.
+      if (failedRank !== null && batch.rank > failedRank && mayDeferQuotaPruning(task)) {
+        throw quotaDeferral('Quota pruning could not remove an older backup');
+      }
+      log.info(`Removing automatic backup batch: app=${batch.appname}, timestamp=${batch.timestamp}, files=${batch.tasks.length}, size=${batch.totalBytes}`);
 
       for (let taskIndex = 0; taskIndex < batch.tasks.length; taskIndex += 1) {
         const oldTask = batch.tasks[taskIndex];
@@ -931,6 +1015,7 @@ async function ensureUserQuotaForDownloadedTask(task) {
         const removalError = getFluxDriveRemovalError(removeResult);
         if (removalError) {
           log.error(`Quota pruning failed for task ${oldTask.taskId}: ${removalError}`);
+          if (failedRank === null) failedRank = batch.rank;
         } else {
           const updateResult = await dbCli.softRemoveTask(oldTask.taskId);
           if (updateResult?.affectedRows === 1) {
@@ -1077,6 +1162,7 @@ async function runTask(id) {
       log.error(`task ${id} failed:`, error instanceof Error ? error : message);
     }
   } finally {
+    if (task.finishTime > 0 || task.fails >= TASK_MAX_FAILURES) quotaDeferrals.delete(task.taskId);
     taskQueue.delete(id);
   }
 }
@@ -2911,6 +2997,13 @@ async function processAutomaticBackupInternal() {
               : 'All component tasks completed successfully',
           });
 
+          // The run is confirmed now, so it can take its place among the kept ones.
+          try {
+            await enforceAppBackupRetention(owner, appname);
+          } catch (retentionError) {
+            log.error(`App retention cleanup failed for ${appname}: ${getErrorMessage(retentionError)}`);
+          }
+
           log.info(`Successfully processed automatic backup for ${appname}. Stored ${completedTaskIds.length} canonical tasks.`);
           return true;
         }
@@ -3171,6 +3264,7 @@ module.exports = {
     checkExpiredApps,
     removeBackupFromRemoteHost,
     enforceAppBackupRetention,
+    ensureUserQuotaForDownloadedTask,
     resolveBackupProfiles,
     canRetryOnPrimary,
     processAutomaticBackupInternal,
