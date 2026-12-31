@@ -227,6 +227,7 @@ async function main() {
     try {
       seed();
       config.quotaPerUser = 20;
+      // eslint-disable-next-line no-restricted-syntax
       for (const minutes of [0, 2, 4]) {
         Date.now = () => startedAt + minutes * 60000;
         // eslint-disable-next-line no-await-in-loop
