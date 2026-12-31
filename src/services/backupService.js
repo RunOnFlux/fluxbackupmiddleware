@@ -2578,9 +2578,11 @@ const PRIMARY_FALLBACK_STAGES = ['node_selection', 'node_auth', 'create_backup']
 /**
  * Whether the last attempt goes to the primary: only for an app whose every
  * component has a backup profile marked `primarySafe` or `primaryDeep`, whose
- * partial archive is taken without stopping the server, and only after a failure of the secondary node. A file that
- * the node made but that could not be queued would fail on the primary the
- * same way; one the node never made is the node's failure.
+ * partial archive is taken without stopping the server, and only after the
+ * attempt before it failed to select a secondary, to log in on it or to have
+ * it make the archive. A file that the node made but that could not be queued
+ * would fail on the primary the same way; one the node never made is the
+ * node's failure.
  *
  * A `primaryDeep` profile goes there only when every earlier attempt failed to
  * select a secondary (an app with one running location, or FDM or the location

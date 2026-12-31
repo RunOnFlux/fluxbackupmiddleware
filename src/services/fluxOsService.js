@@ -1158,6 +1158,11 @@ const PRIMARY_MAX_FREE_SHARE = 0.25;
  * is then unlikely to be half written.
  */
 const PRIMARY_QUIET_MS = 10 * 1000;
+/**
+ * How an archive fails when a file changed or went away under it: what GNU tar
+ * says of one, and FluxOS of a source gone before tar started.
+ */
+const ARCHIVE_SOURCE_CHANGED = /file changed as we read it|file removed before we read it|file shrank by|cannot stat: no such file|appdata\/.* does not exist/i;
 
 /** The bytes free on a component's volume, as the node reports them. */
 async function getVolumeAvailableBytes(node, zelidAuth, appname, component) {
@@ -1191,10 +1196,12 @@ async function getVolumeAvailableBytes(node, zelidAuth, appname, component) {
  * only written when the volume has room for it beside the game (noRoom
  * otherwise).
  *
- * @returns {Promise<{fits: boolean, archiveFailed?: boolean, changing?: boolean, noRoom?: boolean, reason?: string}>}
+ * @returns {Promise<{fits: boolean, archiveFailed?: boolean, changing?: boolean, tooLarge?: boolean,
+ *   noRoom?: boolean, reason?: string}>}
  *   fits:false when the app does not have the profile's layout, when the node
  *   could not write the partial archive (archiveFailed), when the volume
- *   changed under every attempt (changing), or when the primary has no room
+ *   changed under every attempt (changing), when there is more than a
+ *   `primaryDeep` comparison walks (tooLarge), or when the primary has no room
  *   for it (noRoom); the caller then takes the full backup, except on the
  *   primary
  * @throws when the profile's paths cannot be listed, so a transient failure is
@@ -1244,17 +1251,34 @@ async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, 
     return { fits: false, archiveFailed: true, reason: error?.message || String(error) };
   }
 
+  const wantsQuiet = deep && profile.primaryQuiet !== false;
+  const pause = () => new Promise((resolve) => { setTimeout(resolve, PROFILE_UNSETTLED_WAIT_MS); });
+  // The files changed under an attempt: plan the next one. Where the archive
+  // waits for quiet, it waits before listing again, or the write that spoiled
+  // this attempt would end the next one too.
+  const replan = async (listed) => {
+    if (wantsQuiet) await pause();
+    ({ listed: listings, planned: plan } = await settle(wantsQuiet ? await listAll() : listed || await listAll()));
+  };
+  // The attempt, not a count of archives: an earlier one may have written none.
+  const keptChanging = () => ({ fits: false, changing: true, reason: `the files changed while archiving, on attempt ${PROFILE_ARCHIVE_ATTEMPTS} of ${PROFILE_ARCHIVE_ATTEMPTS}` });
+
   for (let attempt = 1; ; attempt += 1) {
+    const last = attempt >= PROFILE_ARCHIVE_ATTEMPTS;
     let before = null;
     if (deep) {
       before = await backupProfiles.collectDeepSnapshot(plan.sources, list);
-      if (!before.complete) return { fits: false, changing: true, reason: before.reason };
-      if (profile.primaryQuiet !== false && before.quietFor < PRIMARY_QUIET_MS) {
-        if (attempt >= PROFILE_ARCHIVE_ATTEMPTS) {
-          return { fits: false, changing: true, reason: `files were written in the last ${PRIMARY_QUIET_MS / 1000}s, ${attempt} times` };
+      if (before.tooLarge) return { fits: false, tooLarge: true, reason: before.reason };
+      const busy = before.complete && wantsQuiet && before.quietFor < PRIMARY_QUIET_MS;
+      if (!before.complete || busy) {
+        if (last) {
+          const reason = busy ? `files were written in the last ${PRIMARY_QUIET_MS / 1000}s, on attempt ${attempt} of ${PROFILE_ARCHIVE_ATTEMPTS}` : before.reason;
+          return { fits: false, changing: true, reason };
         }
-        await new Promise((resolve) => { setTimeout(resolve, PROFILE_UNSETTLED_WAIT_MS); });
-        ({ listed: listings, planned: plan } = await settle(await listAll()));
+        // Without a quiet wait there is still a moment to give a folder that
+        // was renamed away while it was walked.
+        if (!wantsQuiet) await pause();
+        await replan(null);
         if (!plan.fits) return plan;
         continue; // eslint-disable-line no-continue
       }
@@ -1269,7 +1293,14 @@ async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, 
         overwrite: true,
       });
     } catch (error) {
-      return { fits: false, archiveFailed: true, reason: error?.message || String(error) };
+      const reason = error?.message || String(error);
+      // On the running server that is the game writing, not a node that cannot archive.
+      if (!options.onPrimary || !ARCHIVE_SOURCE_CHANGED.test(reason)) return { fits: false, archiveFailed: true, reason };
+      if (last) return keptChanging();
+      log.info(`Backup profile ${profile.id}: ${appname}/${component} changed while being read; writing the archive again`);
+      await replan(null);
+      if (!plan.fits) return plan;
+      continue; // eslint-disable-line no-continue
     }
 
     const after = await listAll();
@@ -1281,11 +1312,9 @@ async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, 
       unchanged = now.complete && now.state === before.state;
     }
     if (unchanged) break;
-    if (attempt >= PROFILE_ARCHIVE_ATTEMPTS) {
-      return { fits: false, changing: true, reason: `the files changed while archiving, ${attempt} times` };
-    }
+    if (last) return keptChanging();
     log.info(`Backup profile ${profile.id}: ${appname}/${component} changed while archiving; writing the archive again`);
-    ({ listed: listings, planned: plan } = await settle(after));
+    await replan(after);
     if (!plan.fits) return plan;
   }
 
@@ -1339,6 +1368,7 @@ async function createBackupTaskOnNode(node, zelidAuth, appname, componentList, c
           let why = 'does not fit';
           if (outcome.archiveFailed) why = 'archive failed';
           else if (outcome.changing) why = 'kept changing';
+          else if (outcome.tooLarge) why = 'holds too much to compare';
           else if (outcome.noRoom) why = 'no room on the primary';
           else if (outcome.unsettled) why = 'still syncing';
           log.info(`Backup profile ${profile.id} ${why} for ${appname}/${component} (${outcome.reason}); taking the full backup instead`);
@@ -1635,6 +1665,12 @@ async function createBackupTaskOnNode(node, zelidAuth, appname, componentList, c
     log.info(`Backup task completed for ${appname}. ${result.successfulComponents}/${result.totalComponents} components successful`);
     return result;
   } catch (error) {
+    // Whatever this attempt wrote for a profile is not uploaded: on the running
+    // server it would only take room beside the game.
+    for (let i = 0; onPrimary && componentProfiles && i < componentList.length; i += 1) {
+      await removeVolumeObject(node, zelidAuth, appname, componentList[i], `backup/local/${profiledArchiveName(componentList[i])}`)
+        .catch((cleanupError) => log.warn(`Could not remove the partial archive of ${appname}/${componentList[i]}: ${cleanupError.message}`));
+    }
     diagnostics.push({
       check: 'Flux node backup creation',
       outcome: 'failed',

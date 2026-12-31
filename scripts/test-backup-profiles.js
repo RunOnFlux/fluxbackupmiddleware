@@ -512,6 +512,134 @@ async function main() {
     const database = await takeOnPrimary({ ...deepProfile, primaryQuiet: false });
     assert.strictEqual(database.run.status, 'completed', 'a single database does not wait for quiet');
 
+    // A write caught by the first archive: the retry waits for the files to go
+    // quiet again, rather than finding the same write and giving up.
+    const clocked = async (run) => {
+      const realNow = Date.now;
+      const immediate = global.setTimeout;
+      const waits = [];
+      let ahead = 0;
+      Date.now = () => realNow() + ahead;
+      global.setTimeout = (fn, ms) => { waits.push(ms); ahead += ms || 0; fn(); return 0; };
+      try {
+        return { ...(await run()), waits };
+      } finally {
+        Date.now = realNow;
+        global.setTimeout = immediate;
+      }
+    };
+    deepSave.modifiedAt = long();
+    let writes = 0;
+    const once = await clocked(() => takeOnPrimary(deepProfile, {
+      meanwhile: () => {
+        writes += 1;
+        if (writes === 1) deepSave.modifiedAt = new Date(Date.now()).toISOString();
+      },
+    }));
+    assert.strictEqual(once.run.status, 'completed', 'one write during the archive is waited out');
+    assert.strictEqual(once.sources.length, 2);
+    assert(once.waits.includes(90 * 1000), 'the retry waits first');
+
+    // The node's tar fails on a file that changes while it is read: on the
+    // primary that is the files changing, so the archive is written again.
+    const tarSays = (details) => {
+      let written = 0;
+      return [{
+        match: (r) => r.method === 'post' && r.url === `${NODE}/apps/compressobject`,
+        reply: () => {
+          written += 1;
+          return { status: 202, headers: {}, data: { status: 'success', data: { jobId: `tar-${written}` } } };
+        },
+      }, {
+        match: (r) => r.method === 'get' && r.url.startsWith(`${NODE}/apps/operations/tar-`),
+        reply: () => {
+          const detail = details[Math.min(written, details.length) - 1];
+          return { status: 200, headers: {}, data: { status: 'success', data: detail ? { status: 'Failed', error: { detail } } : { status: 'Succeeded' } } };
+        },
+      }];
+    };
+    const takeWithTar = async (details, chosen = deepProfile) => {
+      calls.length = 0;
+      routes = [treeRoute, anyCreateFolder, ...tarSays(details), freeSpace(20 * 1024 ** 3), removeRoute(), fullBackupRoute, ...listingRoutes];
+      const run = await fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, [COMPONENT], { [COMPONENT]: chosen }, null, { onPrimary: true });
+      return { run, written: calls.filter((r) => r.url.endsWith('/apps/compressobject')).length };
+    };
+    deepSave.modifiedAt = long();
+    const CHANGED = 'File operation failed (exit 1): tar: world.sav: file changed as we read it';
+    let tar = await takeWithTar([CHANGED, null]);
+    assert.strictEqual(tar.run.status, 'completed');
+    assert.strictEqual(tar.written, 2);
+    tar = await takeWithTar([CHANGED]);
+    assert.strictEqual(tar.run.status, 'failed');
+    assert.match(tar.run.error, /kept changing: the files changed while archiving/);
+    assert.strictEqual(tar.written, 2);
+    tar = await takeWithTar(['File operation failed (exit 2): tar: No space left on device']);
+    assert.match(tar.run.error, /archive failed/);
+    assert.strictEqual(tar.written, 1, 'any other failure is not retried');
+
+    const lost = [
+      ['removed', 'File operation failed (exit 1): tar: world.sav: File removed before we read it'],
+      ['shrank', 'File operation failed (exit 1): tar: world.sav: File shrank by 10 bytes; padding with zeros'],
+      ['gone under tar', 'File operation failed (exit 1): tar: world.sav: Cannot stat: No such file or directory'],
+      ['gone before tar', 'appdata/RSDragonwilds/Saved/SaveGames/world.sav does not exist'],
+    ];
+    for (let i = 0; i < lost.length; i += 1) {
+      const [said, detail] = lost[i];
+      // eslint-disable-next-line no-await-in-loop
+      tar = await takeWithTar([detail, null]);
+      assert.strictEqual(tar.run.status, 'completed', said);
+      assert.strictEqual(tar.written, 2, said);
+    }
+    // On a standby the same answer still goes to the full backup at once.
+    calls.length = 0;
+    routes = [treeRoute, anyCreateFolder, ...tarSays([CHANGED]), freeSpace(20 * 1024 ** 3), removeRoute(), fullBackupRoute, ...listingRoutes];
+    await fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, [COMPONENT], { [COMPONENT]: deepProfile });
+    assert.strictEqual(calls.filter((r) => r.url.endsWith('/apps/compressobject')).length, 1, 'a standby is not retried');
+    assert(calls.some((r) => r.url.endsWith('/apps/appendbackuptask')));
+
+    // More folders than a comparison walks: said as such, and nothing written.
+    const config = 'appdata/RSDragonwilds/Saved/Config';
+    const configItems = tree[config];
+    const crowd = Array.from({ length: 501 }, (unused, index) => dirItem(`d${index}`));
+    tree[config] = crowd;
+    crowd.forEach((folder) => { tree[`${config}/${folder.name}`] = []; });
+    const huge = await takeOnPrimary(deepProfile);
+    assert.match(huge.run.error, /holds too much to compare/);
+    assert.strictEqual(huge.sources.length, 0);
+    tree[config] = configItems;
+    crowd.forEach((folder) => { delete tree[`${config}/${folder.name}`]; });
+
+    // A folder renamed away while it is walked is a change, not the end of it.
+    const playersDir = 'appdata/RSDragonwilds/Saved/SaveGames/Players';
+    const stored = tree[playersDir];
+    let gaps = 1;
+    Object.defineProperty(tree, playersDir, {
+      configurable: true,
+      enumerable: true,
+      get: () => { gaps -= 1; return gaps >= 0 ? undefined : stored; },
+    });
+    const vanished = await takeOnPrimary(deepProfile);
+    Object.defineProperty(tree, playersDir, {
+      configurable: true, enumerable: true, writable: true, value: stored,
+    });
+    assert.strictEqual(vanished.run.status, 'completed', vanished.run.error);
+
+    // A listing that fails once the archive is written leaves none behind on
+    // the running server's volume.
+    let broken = false;
+    calls.length = 0;
+    const [startJob, pollJob] = compressRoute(['Succeeded']);
+    routes = [{
+      match: (r) => broken && r.method === 'get' && r.url.startsWith(`${NODE}/apps/getfolderinfo/`),
+      reply: () => ({ status: 200, headers: {}, data: { status: 'error', data: { message: 'Application volume not found' } } }),
+    }, treeRoute, anyCreateFolder, {
+      ...startJob,
+      reply: (r) => { broken = true; return startJob.reply(r); },
+    }, pollJob, freeSpace(20 * 1024 ** 3), removeRoute(), ...listingRoutes];
+    const unlisted = await fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, [COMPONENT], { [COMPONENT]: deepProfile }, null, { onPrimary: true });
+    assert.strictEqual(unlisted.status, 'failed');
+    assert(calls.some((r) => r.url.includes('/apps/removeobject/') && decodeURIComponent(r.url).endsWith(`backup/local/flux-profile_${COMPONENT}.tar.gz`)), 'the partial archive is removed');
+
     deepSave.modifiedAt = new Date(Date.now() + 86400 * 1000).toISOString();
     const future = await takeOnPrimary(deepProfile);
     assert.strictEqual(future.run.status, 'completed', 'a file dated ahead does not block the profile for good');
@@ -530,6 +658,7 @@ async function main() {
       { folders: 1 },
     );
     assert.strictEqual(limited.complete, false, 'past the limit nothing is claimed');
+    assert.strictEqual(limited.tooLarge, true, 'and it is told apart from a change');
     // A walk longer than the quiet wait: a file written as its folder is
     // listed is still seen as just written.
     const realNow = Date.now;
@@ -914,7 +1043,7 @@ async function main() {
     const touched = (minutesAgo) => committed.map((entry) => (entry.name === '_main.260.ok' ? file(entry.name, 4, minutesAgo) : entry));
     routes = [worldListedAs(committed, touched(50), touched(40)), ...valheimVolume()];
     outcome = await fluxOS.testHooks.createProfiledArchiveOnNode(NODE, 'auth', VAPP, VCOMP, valheim, []);
-    assert.deepStrictEqual(outcome, { fits: false, changing: true, reason: 'the files changed while archiving, 2 times' });
+    assert.deepStrictEqual(outcome, { fits: false, changing: true, reason: 'the files changed while archiving, on attempt 2 of 2' });
     assert.strictEqual(compressions(), 2);
 
     // What arrived while archiving is a save half-way: waited for like the first

@@ -518,9 +518,10 @@ const WINDROSE_INSTALL = new RegExp([
  * in it.
  *
  * A save profile (`Default`) holds RocksDB_v2, the live database of every
- * world, and RocksDB_v2_Backups, the game's own copies of it. RocksDB writes
- * the database in place, so the copies are archived with it: they are what is
- * left if a standby's copy of the live one was caught half-synced.
+ * world, and RocksDB_v2_Backups, the game's own copies of it. The copies are
+ * archived with it: the server loads the world from them when it starts
+ * (restores without them made a new empty world, 2026-12-30). A world with
+ * none yet still passes: the volume holds no more for a full backup to take.
  */
 function windroseWorldPresent(listing, now = Date.now()) {
   const inside = listing.flatMap((item) => (Array.isArray(item.children) ? item.children : []));
@@ -1389,9 +1390,10 @@ module.exports = [
     // installs itself again when .windroseplus_version is missing.
     id: 'windrose-world',
     // Measured 2026-12-30 with nobody on, in local Docker. Without Windrose+:
-    // 14 of 14 attempts accepted on indifferentbroccoli, 10 of 12 on
-    // runonflux/windrose-server-flux (a write about every 60 s), and restores
-    // of both loaded the same world. With Windrose+ on: 0 of 12 on each image,
+    // 14 of 14 attempts accepted on indifferentbroccoli, 12 of 12 on
+    // runonflux/windrose-server-flux (a write about every 60 s; 2 of them on
+    // the second archive), and restores of both loaded the same world. With
+    // Windrose+ on: 0 of 12 on each image,
     // refused by the quiet wait before any archive is written
     // (windrose_plus_data is rewritten every few seconds). The game loads the
     // world from RocksDB_v2_Backups at boot, so the archive must keep it.

@@ -379,8 +379,9 @@ const MAX_DEEP_ENTRIES = 20000;
  *
  * @param {string[]} sources - planProfiledArchive's, each under appdata/
  * @param {(folder: string) => Promise<object[]|null>} list - as collectProfileListings takes
- * @returns {Promise<{complete: boolean, reason?: string, state?: string, quietFor?: number}>}
- *   incomplete past the limits: nothing can then be said about the archive
+ * @returns {Promise<{complete: boolean, tooLarge?: boolean, reason?: string, state?: string, quietFor?: number}>}
+ *   incomplete past the limits (tooLarge) or when a path was not there to be
+ *   listed: nothing can then be said about the archive
  */
 async function collectDeepSnapshot(sources, list, limits = {}) {
   const maxFolders = limits.folders || MAX_DEEP_FOLDERS;
@@ -421,7 +422,7 @@ async function collectDeepSnapshot(sources, list, limits = {}) {
   }
   for (let walked = 0; pending.length; walked += 1) {
     if (walked >= maxFolders || lines.length > maxEntries) {
-      return { complete: false, reason: `more than ${maxFolders} folders or ${maxEntries} files to compare` };
+      return { complete: false, tooLarge: true, reason: `more than ${maxFolders} folders or ${maxEntries} files to compare` };
     }
     const folder = pending.shift();
     // eslint-disable-next-line no-await-in-loop
