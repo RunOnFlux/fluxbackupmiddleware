@@ -829,13 +829,15 @@ function getLongTermOptions() {
  * Runs recorded as successful. Only these may take a long-term place: a half
  * run left by a timeout or a restart has task rows but no such record.
  */
-async function getConfirmedRunKeys(appnames) {
-  if (!appnames.length) return new Set();
+async function getConfirmedRunKeys(tasks) {
+  // Looked up by batch_key, which is indexed: the events table is never pruned.
+  const keys = Array.from(new Set(tasks.map((task) => `automatic:${task.appname}:${task.timestamp}`)));
+  if (!keys.length) return new Set();
   const rows = await dbCli.execute(
     `SELECT batch_key FROM backup_activity_events
-     WHERE event_kind = 'run' AND outcome = 'success'
-       AND appname IN (${appnames.map(() => '?').join(', ')})`,
-    appnames,
+     WHERE batch_key IN (${keys.map(() => '?').join(', ')})
+       AND event_kind = 'run' AND outcome = 'success'`,
+    keys,
   );
   return new Set(rows.map((row) => row.batch_key));
 }
@@ -908,7 +910,7 @@ async function enforceAppBackupRetention(owner, appname) {
     const longTerm = selectLongTermBatches(
       batches,
       getLongTermOptions(),
-      await getConfirmedRunKeys([appname]),
+      await getConfirmedRunKeys(tasks),
     );
     const excess = batches.slice(0, Math.max(0, batches.length - limit))
       .filter((batch) => !longTerm.has(batch));
@@ -967,9 +969,7 @@ async function ensureUserQuotaForDownloadedTask(task) {
     if (task.backup_type === 'automatic') unconfirmed.delete(task.appname);
     const batches = orderBatchesForQuotaPruning(candidates, getLongTermOptions(), {
       unconfirmed,
-      confirmed: await getConfirmedRunKeys(
-        Array.from(new Set(candidates.map((candidate) => candidate.appname))),
-      ),
+      confirmed: await getConfirmedRunKeys(candidates),
     });
 
     if (!pruningPlan.canReclaim) {
