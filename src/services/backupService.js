@@ -942,7 +942,7 @@ async function ensureUserQuotaForDownloadedTask(task) {
     // stand in for an app's latest or long-term copy. The current task's own run
     // is already left out of the candidates.
     const unfinished = await dbCli.execute(
-      "SELECT appname FROM automatic_backups WHERE status <> 'done'",
+      "SELECT appname FROM automatic_backups WHERE status IS NULL OR status <> 'done'",
     );
     const unconfirmed = new Set(unfinished.map((row) => row.appname));
     if (task.backup_type === 'automatic') unconfirmed.delete(task.appname);
@@ -1973,23 +1973,19 @@ async function waitForTasksToComplete(taskIds, timeoutMinutes = 60) {
  * @param {Array<number>} taskIds - Task IDs belonging to the incomplete batch
  * @returns {Promise<Object>} - Cleanup counts
  */
-async function cleanupIncompleteAutomaticBackupTasks(taskIds) {
-  let removed = 0;
-  let failed = 0;
-  let inProgress = 0;
-
+async function cleanupIncompleteAutomaticBackupTasks(taskIds, { missingComponents = false } = {}) {
+  const tasks = [];
   for (let i = 0; i < taskIds.length; i += 1) {
-    const taskId = taskIds[i];
-    const task = await dbCli.getTask(taskId);
+    tasks.push(await dbCli.getTask(taskIds[i]));
+  }
+  // Once a component is missing or about to be removed the batch cannot be
+  // complete, so whatever is still running belongs to a failed run. With
+  // nothing lost, a late upload is still the whole backup.
+  const incomplete = missingComponents || tasks.some(
+    (task) => task && (task.finishTime > 0 || task.fails >= TASK_MAX_FAILURES),
+  );
 
-    if (!task) {
-      failed += 1;
-      // eslint-disable-next-line no-continue
-      continue;
-    }
-
-    // Mark it before looking at its state: a task still running belongs to the
-    // failed run too, and must not pass for a backup once it finishes.
+  const markFailed = async (taskId) => {
     await dbCli.execute(
       'UPDATE tasks SET backup_type = ? WHERE taskId = ?',
       ['automatic_failed', taskId],
@@ -1997,13 +1993,31 @@ async function cleanupIncompleteAutomaticBackupTasks(taskIds) {
     // A running task saves its whole object, which would undo the mark.
     const queued = taskQueue.get(Number(taskId));
     if (queued) queued.backup_type = 'automatic_failed';
+  };
+
+  let removed = 0;
+  let failed = 0;
+  let inProgress = 0;
+
+  for (let i = 0; i < taskIds.length; i += 1) {
+    const taskId = taskIds[i];
+    const task = tasks[i];
+
+    if (!task) {
+      failed += 1;
+      // eslint-disable-next-line no-continue
+      continue;
+    }
 
     const isTerminal = task.finishTime > 0 || task.fails >= TASK_MAX_FAILURES;
     if (!isTerminal) {
+      if (incomplete) await markFailed(taskId);
       inProgress += 1;
       // eslint-disable-next-line no-continue
       continue;
     }
+
+    await markFailed(taskId);
 
     let artifactCleanupFailed = false;
 
@@ -2871,7 +2885,10 @@ async function processAutomaticBackupInternal() {
 
         if (registrationFailures.length > 0) {
           await waitForTasksToComplete(taskIds, 60);
-          const rollbackResult = await cleanupIncompleteAutomaticBackupTasks(taskIds);
+          const rollbackResult = await cleanupIncompleteAutomaticBackupTasks(
+            taskIds,
+            { missingComponents: true },
+          );
           log.info(`Incomplete batch rollback: ${rollbackResult.removed} task artifacts removed, ${rollbackResult.failed} cleanup failures`);
           throw createBackupFailure(
             summarizeRegistrationFailures(registrationFailures),
@@ -3216,6 +3233,7 @@ module.exports = {
     checkExpiredApps,
     removeBackupFromRemoteHost,
     enforceAppBackupRetention,
+    cleanupIncompleteAutomaticBackupTasks,
     resolveBackupProfiles,
     canRetryOnPrimary,
     processAutomaticBackupInternal,

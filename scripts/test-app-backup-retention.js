@@ -115,6 +115,35 @@ async function main() {
     status = 'done';
     await testHooks.enforceAppBackupRetention('owner-a', 'app-a');
     assert.deepStrictEqual(tasks.map((task) => task.taskId), [15, 24, 25, 26, 27, 28, 29, 30]);
+    // Rollback with a component still uploading.
+    const marked2 = [];
+    let rows = {};
+    testHooks.setDatabaseForTests({
+      getTask: async (id) => rows[id],
+      execute: async (sql, params) => {
+        if (params[0] === 'automatic_failed') marked2.push(params[1]);
+        return { affectedRows: 1 };
+      },
+      softRemoveTask: async () => ({ affectedRows: 1 }),
+    });
+    const running = { finishTime: 0, fails: 0, uploaded: 0 };
+    const finished = {
+      finishTime: 1, fails: 0, uploaded: 1, hash: 'hash-done',
+    };
+    // Alone, or with nothing lost, the late upload is still a whole backup.
+    rows = { 1: running };
+    await testHooks.cleanupIncompleteAutomaticBackupTasks([1]);
+    rows = { 1: running, 2: running };
+    await testHooks.cleanupIncompleteAutomaticBackupTasks([1, 2]);
+    assert.deepStrictEqual(marked2, []);
+    // A sibling is removed, or a component never registered: it is not.
+    rows = { 1: running, 2: finished };
+    await testHooks.cleanupIncompleteAutomaticBackupTasks([1, 2]);
+    assert.deepStrictEqual(marked2, [1, 2]);
+    marked2.length = 0;
+    rows = { 1: running };
+    await testHooks.cleanupIncompleteAutomaticBackupTasks([1], { missingComponents: true });
+    assert.deepStrictEqual(marked2, [1]);
     config.maxUploadedBackupsPerApp = 0;
     await assert.rejects(testHooks.enforceAppBackupRetention('owner-a', 'app-a'), /positive integer/);
   } finally {
