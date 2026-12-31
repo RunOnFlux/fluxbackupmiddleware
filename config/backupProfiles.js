@@ -1192,13 +1192,12 @@ module.exports = [
     // (2026-10-18) that was 4.47 GB of backups and 146 MB of logs beside an
     // 839 MB world.
     id: 'zomboid-world',
-    // Measured in local Docker. Idle on runonflux/zomboid-server-flux:b42
-    // (2026-12-30, before the retry change): 13 of 13 attempts accepted. The
-    // one played world counted (2026-12-31: 1.3 GB, 476,095 files in 2,234
-    // folders) is past the comparison's limits and was refused: no archive,
-    // after 505 listings (114 s on a local disk). With the limits lifted, one
-    // attempt on it took 514 s and 4,477 listings.
-    primaryDeep: true,
+    // Not taken on the primary. Measured in local Docker: idle on
+    // runonflux/zomboid-server-flux:b42, 13 of 13 deep-compared attempts were
+    // accepted (2026-12-30), but the one played world counted (2026-12-31:
+    // 1.3 GB, 476,095 files in 2,234 folders) is past `primaryDeep`'s limits:
+    // refused after 505 listings (114 s on a local disk), and with the limits
+    // lifted one attempt took 514 s and 4,477 listings.
     // As in the hub's catalogue.
     match: { name: 'zomboid', repotag: 'zomboid', component: '^projectzomboid' },
     include: [
