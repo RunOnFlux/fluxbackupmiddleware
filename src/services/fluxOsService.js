@@ -932,6 +932,13 @@ async function requestFullBackupOnNode(node, zelidAuth, appname, componentList, 
 }
 
 /**
+ * How long a listing may take. The node adds up the size of every folder it
+ * lists, so one holding a large world is slow: about 19 s for 1.3 GB in
+ * 476,095 files, on a local disk (2026-12-31).
+ */
+const LIST_FOLDER_TIMEOUT_MS = 60 * 1000;
+
+/**
  * List a directory of a component's volume.
  *
  * @param {string} folder - path relative to the volume root (appdata/...)
@@ -944,7 +951,7 @@ async function listVolumeFolder(node, zelidAuth, appname, component, folder) {
     method: 'get',
     url: endpoint,
     headers: { zelidauth: zelidAuth },
-    timeout: 30000,
+    timeout: LIST_FOLDER_TIMEOUT_MS,
     httpsAgent,
     maxRedirects: 0,
   });
