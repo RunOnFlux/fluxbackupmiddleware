@@ -29,7 +29,8 @@ async function main() {
       assert(sql.includes('pending.owner = retained.owner'));
       assert(sql.includes('pending.timestamp = retained.timestamp'));
       assert(sql.includes('pending.uploaded = 0 OR pending.finishTime = 0'));
-      assert(sql.includes("retained.backup_type <> 'automatic_failed'"));
+      // Old rows have no type and still count.
+      assert(sql.includes("(retained.backup_type IS NULL OR retained.backup_type <> 'automatic_failed')"));
       return tasks;
     },
     softRemoveTask: async (id) => { marked.push(id); return { affectedRows: 1 }; },
@@ -204,6 +205,42 @@ async function main() {
     };
     await assert.rejects(prune(20), (error) => error.deferWithoutFailure === true);
     assert.deepStrictEqual(quotaRemoved, []);
+    // A failure does not stop pruning among runs worth the same.
+    const seedAll = seed;
+    const twoOrdinary = () => {
+      seedAll();
+      stored.splice(1, 0, automatic(2));
+      events.push(event(2, 'run', 'success', 1));
+    };
+    fluxDrive.removeFileVerified = async (hash) => (hash === 'hash-2x'
+      ? { status: 'error', message: 'FluxDrive unavailable' } : { status: 'success' });
+    twoOrdinary();
+    config.quotaPerUser = 25;
+    assert.strictEqual(await testHooks.ensureUserQuotaForDownloadedTask(upload), true);
+    assert.deepStrictEqual(quotaRemoved, ['17x']);
+    fluxDrive.removeFileVerified = async (hash) => (hash === 'hash-17x'
+      ? { status: 'error', message: 'FluxDrive unavailable' } : { status: 'success' });
+    // The limit runs from the first deferral of an upload, not from each retry.
+    const slow = { ...upload, taskId: 'slow' };
+    const realNow = Date.now;
+    const startedAt = realNow();
+    try {
+      seed();
+      config.quotaPerUser = 20;
+      for (const minutes of [0, 2, 4]) {
+        Date.now = () => startedAt + minutes * 60000;
+        // eslint-disable-next-line no-await-in-loop
+        await assert.rejects(
+          testHooks.ensureUserQuotaForDownloadedTask(slow),
+          (error) => error.deferWithoutFailure === true,
+        );
+      }
+      Date.now = () => startedAt + 6 * 60000;
+      assert.strictEqual(await testHooks.ensureUserQuotaForDownloadedTask(slow), true);
+      assert.deepStrictEqual(quotaRemoved, ['1x']);
+    } finally {
+      Date.now = realNow;
+    }
     // A fault that lasts does not cost the new backup: pruning goes on.
     const originalDeferralLimit = config.quotaDeferralLimitMs;
     config.quotaDeferralLimitMs = 0;
