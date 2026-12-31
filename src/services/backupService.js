@@ -949,6 +949,22 @@ async function sweepAppBackupRetention() {
   }
 }
 
+// When each upload was first put off by quota pruning.
+const quotaDeferrals = new Map();
+
+/**
+ * An error that retries the upload later without counting against it. After
+ * quotaDeferralLimitMs it counts, so a lasting fault cannot keep downloaded
+ * files waiting for ever.
+ */
+function quotaDeferral(task, message) {
+  if (!quotaDeferrals.has(task.taskId)) quotaDeferrals.set(task.taskId, Date.now());
+  const error = new Error(message);
+  error.deferWithoutFailure = Date.now() - quotaDeferrals.get(task.taskId)
+    < config.quotaDeferralLimitMs;
+  return error;
+}
+
 async function ensureUserQuotaForDownloadedTask(task) {
   return runUserQuotaOperation(task.owner, async () => {
     const quotaLimit = getQuotaLimitBytes();
@@ -968,24 +984,24 @@ async function ensureUserQuotaForDownloadedTask(task) {
       return false;
     }
 
-    let batches;
+    let confirmed;
     try {
-      batches = orderBatchesForQuotaPruning(
-        candidates,
-        getLongTermOptions(),
-        await getConfirmedRuns(candidates),
-      );
+      confirmed = await getConfirmedRuns(candidates);
     } catch (error) {
       // Without the order nothing is safe to remove, and the backup being
       // uploaded has not failed: try it again later.
-      const deferral = new Error(`Could not order backups for quota pruning: ${getErrorMessage(error)}`);
-      deferral.deferWithoutFailure = true;
-      throw deferral;
+      throw quotaDeferral(task, `Could not order backups for quota pruning: ${getErrorMessage(error)}`);
     }
+    const batches = orderBatchesForQuotaPruning(candidates, getLongTermOptions(), confirmed);
 
     log.info(`Quota pruning for task ${task.taskId}: used=${usedBytes}, limit=${quotaLimit}, need=${bytesNeeded}, candidateBatches=${batches.length}`);
+    let failedRank = null;
     for (let batchIndex = 0; batchIndex < batches.length && usedBytes > quotaLimit; batchIndex += 1) {
       const batch = batches[batchIndex];
+      // A removal that failed must not cost a backup that is worth more.
+      if (failedRank !== null && batch.rank > failedRank) {
+        throw quotaDeferral(task, 'Quota pruning could not remove an older backup');
+      }
       log.info(`Removing automatic backup batch: app=${batch.appname}, timestamp=${batch.timestamp}, files=${batch.tasks.length}, size=${batch.totalBytes}`);
 
       for (let taskIndex = 0; taskIndex < batch.tasks.length; taskIndex += 1) {
@@ -994,6 +1010,7 @@ async function ensureUserQuotaForDownloadedTask(task) {
         const removalError = getFluxDriveRemovalError(removeResult);
         if (removalError) {
           log.error(`Quota pruning failed for task ${oldTask.taskId}: ${removalError}`);
+          if (failedRank === null) failedRank = batch.rank;
         } else {
           const updateResult = await dbCli.softRemoveTask(oldTask.taskId);
           if (updateResult?.affectedRows === 1) {
@@ -1012,6 +1029,7 @@ async function ensureUserQuotaForDownloadedTask(task) {
       return false;
     }
 
+    quotaDeferrals.delete(task.taskId);
     log.info(`Quota pruning completed for task ${task.taskId}: used=${usedBytes}, limit=${quotaLimit}`);
     return true;
   });

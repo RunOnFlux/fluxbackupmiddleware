@@ -101,8 +101,9 @@ function selectLongTermBatches(batches, { periodDays, periods }, confirmed) {
 
 /**
  * Order in which an owner over quota loses automatic runs: ordinary ones oldest
- * first, then the long-term copies, then the latest runs of each app. The latest
- * are the newest run and the newest confirmed one, which differ after a half run.
+ * first, then the long-term copies, then the newest run of each app, then its
+ * newest confirmed run, which is a different one after a half run. Each batch
+ * gets its `rank`: the higher, the more it is worth keeping.
  */
 function orderBatchesForQuotaPruning(tasks, options, confirmed) {
   const batches = groupBackupTasksByAge(tasks);
@@ -115,11 +116,12 @@ function orderBatchesForQuotaPruning(tasks, options, confirmed) {
   byApp.forEach((appBatches) => {
     selectLongTermBatches(appBatches, options, confirmed).forEach((batch) => rank.set(batch, 1));
     const lastConfirmed = appBatches.filter((batch) => isConfirmed(batch, confirmed)).pop();
-    if (lastConfirmed) rank.set(lastConfirmed, 2);
     rank.set(appBatches[appBatches.length - 1], 2);
+    if (lastConfirmed) rank.set(lastConfirmed, 3);
   });
+  batches.forEach((batch) => Object.assign(batch, { rank: rank.get(batch) || 0 }));
   // The sort is stable, so each rank stays oldest first.
-  return batches.sort((first, second) => (rank.get(first) || 0) - (rank.get(second) || 0));
+  return batches.sort((first, second) => first.rank - second.rank);
 }
 
 module.exports = {

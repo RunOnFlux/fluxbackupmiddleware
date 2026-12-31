@@ -29,6 +29,7 @@ async function main() {
       assert(sql.includes('pending.owner = retained.owner'));
       assert(sql.includes('pending.timestamp = retained.timestamp'));
       assert(sql.includes('pending.uploaded = 0 OR pending.finishTime = 0'));
+      assert(sql.includes("retained.backup_type <> 'automatic_failed'"));
       return tasks;
     },
     softRemoveTask: async (id) => { marked.push(id); return { affectedRows: 1 }; },
@@ -162,7 +163,8 @@ async function main() {
           if (failLookup) throw new Error('lookup timed out');
           return events.filter((row) => params.includes(row.batch_key)
             && (!sql.includes("event_kind = 'run'") || row.event_kind === 'run')
-            && (!sql.includes("outcome = 'success'") || row.outcome === 'success'));
+            && (!sql.includes("outcome = 'success'") || row.outcome === 'success'))
+            .map((row) => (sql.includes('file_count') ? row : { batch_key: row.batch_key }));
         }
         assert(sql.includes("retained_task.backup_type = 'automatic'"));
         assert(sql.includes('retained_task.backup_type\n'));
@@ -193,6 +195,20 @@ async function main() {
     };
     assert.deepStrictEqual(await prune(20), ['17x']);
     assert.deepStrictEqual(await prune(10), ['17x', '1x', '16x']);
+    // Down to the last two, the half run goes before the last good one.
+    assert.deepStrictEqual(await prune(5), ['17x', '1x', '16x', '19x']);
+    // One removal fails: no long-term copy is given up in its place.
+    fluxDrive.removeFileVerified = async (hash) => {
+      if (hash === 'hash-17x') return { status: 'error', message: 'FluxDrive unavailable' };
+      return { status: 'success' };
+    };
+    await assert.rejects(prune(20), (error) => error.deferWithoutFailure === true);
+    assert.deepStrictEqual(quotaRemoved, []);
+    // A fault that lasts ends up counting against the upload.
+    const originalDeferralLimit = config.quotaDeferralLimitMs;
+    config.quotaDeferralLimitMs = 0;
+    await assert.rejects(prune(20), (error) => error.deferWithoutFailure === false);
+    config.quotaDeferralLimitMs = originalDeferralLimit;
     // A failed lookup removes nothing and does not count against the upload.
     seed();
     failLookup = true;

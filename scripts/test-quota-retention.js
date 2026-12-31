@@ -81,7 +81,7 @@ assert.deepStrictEqual(
   orderBatchesForQuotaPruning([
     run('app-a', 0), run('app-a', 15), run('app-a', 28), run('app-a', 29), run('app-a', 30),
   ], options, notDay30).map(dayOf),
-  [28, 0, 15, 29, 30],
+  [28, 0, 15, 30, 29],
 );
 // A run that has since lost a file takes no long-term place.
 const twoFiles = { has: () => true, get: (key) => (key.endsWith(`:${start + day}`) ? 2 : 1) };

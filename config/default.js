@@ -18,6 +18,7 @@ module.exports = {
   maxPendingManualTasks: 1000,
   backupDownloadTimeoutMs: 2 * 60 * 60 * 1000,
   quotaPerUser: 20, // GiB
+  quotaDeferralLimitMs: 30 * 60 * 1000,
   maxUploadedBackupsPerApp: 7, // Completed runs per owner/app, including all components
   // Kept beyond the runs above: the first automatic run of each of the last periods.
   longTermBackupPeriodDays: 15,
