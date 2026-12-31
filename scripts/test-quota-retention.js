@@ -73,4 +73,16 @@ assert.deepStrictEqual(
   [['app-a', 2], ['app-a', 17], ['app-a', 1], ['app-a', 16], ['app-b', 0], ['app-a', 18]],
 );
 
+// app-a has a run in progress: it must not push the confirmed ones out first.
+assert.deepStrictEqual(
+  orderBatchesForQuotaPruning([
+    run('app-a', 0), run('app-a', 15), run('app-a', 28), run('app-a', 29), run('app-a', 30),
+  ], options, new Set(['app-a'])).map(dayOf),
+  [28, 0, 15, 29, 30],
+);
+assert.deepStrictEqual(
+  orderBatchesForQuotaPruning([run('app-a', 0)], options, new Set(['app-a'])).map(dayOf),
+  [0],
+);
+
 console.log('Quota retention tests passed');

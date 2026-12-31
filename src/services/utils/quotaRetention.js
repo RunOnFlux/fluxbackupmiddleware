@@ -91,9 +91,11 @@ function selectLongTermBatches(batches, { periodDays, periods }) {
 
 /**
  * Order in which an owner over quota loses automatic runs: ordinary ones oldest
- * first, then the long-term copies, then the latest run of each app.
+ * first, then the long-term copies, then the latest run of each app. For the
+ * apps in `unconfirmed`, the newest run may be incomplete: the one before it is
+ * protected as the latest too, and the newest takes no long-term place.
  */
-function orderBatchesForQuotaPruning(tasks, options) {
+function orderBatchesForQuotaPruning(tasks, options, unconfirmed = new Set()) {
   const batches = groupBackupTasksByAge(tasks);
   const byApp = new Map();
   batches.forEach((batch) => {
@@ -101,9 +103,13 @@ function orderBatchesForQuotaPruning(tasks, options) {
     byApp.get(batch.appname).push(batch);
   });
   const rank = new Map();
-  byApp.forEach((appBatches) => {
-    selectLongTermBatches(appBatches, options).forEach((batch) => rank.set(batch, 1));
-    rank.set(appBatches[appBatches.length - 1], 2);
+  byApp.forEach((allBatches, appname) => {
+    // The newest may also be a good backup, after a run that left nothing
+    // behind, so it stays protected either way.
+    const confirmed = unconfirmed.has(appname) ? allBatches.slice(0, -1) : allBatches;
+    selectLongTermBatches(confirmed, options).forEach((batch) => rank.set(batch, 1));
+    if (confirmed.length) rank.set(confirmed[confirmed.length - 1], 2);
+    rank.set(allBatches[allBatches.length - 1], 2);
   });
   // The sort is stable, so each rank stays oldest first.
   return batches.sort((first, second) => (rank.get(first) || 0) - (rank.get(second) || 0));

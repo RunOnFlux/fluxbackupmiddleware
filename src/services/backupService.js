@@ -938,7 +938,15 @@ async function ensureUserQuotaForDownloadedTask(task) {
     const bytesNeeded = usedBytes - quotaLimit;
     const candidates = await getQuotaPruningCandidates(task);
     const pruningPlan = planBackupPruning(candidates, bytesNeeded);
-    const batches = orderBatchesForQuotaPruning(candidates, getLongTermOptions());
+    // A run that is not marked done may be missing components, so it does not
+    // stand in for an app's latest or long-term copy. The current task's own run
+    // is already left out of the candidates.
+    const unfinished = await dbCli.execute(
+      "SELECT appname FROM automatic_backups WHERE status <> 'done'",
+    );
+    const unconfirmed = new Set(unfinished.map((row) => row.appname));
+    if (task.backup_type === 'automatic') unconfirmed.delete(task.appname);
+    const batches = orderBatchesForQuotaPruning(candidates, getLongTermOptions(), unconfirmed);
 
     if (!pruningPlan.canReclaim) {
       log.warn(`Quota pruning cannot fit task ${task.taskId}: need=${bytesNeeded} bytes, reclaimable=${pruningPlan.reclaimableBytes} bytes`);
@@ -1980,17 +1988,22 @@ async function cleanupIncompleteAutomaticBackupTasks(taskIds) {
       continue;
     }
 
+    // Mark it before looking at its state: a task still running belongs to the
+    // failed run too, and must not pass for a backup once it finishes.
+    await dbCli.execute(
+      'UPDATE tasks SET backup_type = ? WHERE taskId = ?',
+      ['automatic_failed', taskId],
+    );
+    // A running task saves its whole object, which would undo the mark.
+    const queued = taskQueue.get(Number(taskId));
+    if (queued) queued.backup_type = 'automatic_failed';
+
     const isTerminal = task.finishTime > 0 || task.fails >= TASK_MAX_FAILURES;
     if (!isTerminal) {
       inProgress += 1;
       // eslint-disable-next-line no-continue
       continue;
     }
-
-    await dbCli.execute(
-      'UPDATE tasks SET backup_type = ? WHERE taskId = ?',
-      ['automatic_failed', taskId],
-    );
 
     let artifactCleanupFailed = false;
 
