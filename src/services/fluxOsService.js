@@ -1195,7 +1195,9 @@ async function getVolumeAvailableBytes(node, zelidAuth, appname, component) {
  * container does not run. Syncthing still writes there, though, so the paths
  * are listed again once the archive is written: when anything changed, the
  * archive may hold half of a save, and it is written again from the new
- * listing. A listing whose `validate` finds a save still arriving (unsettled)
+ * listing. Tar failing because a file changed under it is the same thing seen
+ * earlier, and is written again after a wait. A listing whose `validate` finds
+ * a save still arriving (unsettled)
  * is listed again after PROFILE_UNSETTLED_WAIT_MS before giving up: the full
  * backup would only archive the same half-synced files, and fifty times more.
  *
