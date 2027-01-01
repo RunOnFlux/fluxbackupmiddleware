@@ -1461,11 +1461,12 @@ async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, 
     if (wantsQuiet) await pause();
     ({ listed: listings, planned: plan } = await settle(wantsQuiet ? await listAll() : listed || await listAll()));
   };
+  const attempts = profile.archiveAttempts || PROFILE_ARCHIVE_ATTEMPTS;
   // The attempt, not a count of archives: an earlier one may have written none.
-  const keptChanging = () => ({ fits: false, changing: true, reason: `the files changed while archiving, on attempt ${PROFILE_ARCHIVE_ATTEMPTS} of ${PROFILE_ARCHIVE_ATTEMPTS}` });
+  const keptChanging = () => ({ fits: false, changing: true, reason: `the files changed while archiving, on attempt ${attempts} of ${attempts}` });
 
   for (let attempt = 1; ; attempt += 1) {
-    const last = attempt >= PROFILE_ARCHIVE_ATTEMPTS;
+    const last = attempt >= attempts;
     let before = null;
     if (deep) {
       before = await backupProfiles.collectDeepSnapshot(plan.sources, list);
@@ -1473,7 +1474,7 @@ async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, 
       const busy = before.complete && wantsQuiet && before.quietFor < PRIMARY_QUIET_MS;
       if (!before.complete || busy) {
         if (last) {
-          const reason = busy ? `files were written in the last ${PRIMARY_QUIET_MS / 1000}s, on attempt ${attempt} of ${PROFILE_ARCHIVE_ATTEMPTS}` : before.reason;
+          const reason = busy ? `files were written in the last ${PRIMARY_QUIET_MS / 1000}s, on attempt ${attempt} of ${attempts}` : before.reason;
           return { fits: false, changing: true, reason };
         }
         // Without a quiet wait there is still a moment to give a folder that
@@ -1512,7 +1513,14 @@ async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, 
       continue; // eslint-disable-line no-continue
     }
 
-    const after = await listAll();
+    let after;
+    try {
+      after = await listAll();
+    } catch (listingError) {
+      // On an attempt only this profile asks for, the full backup is still there.
+      if (attempt <= PROFILE_ARCHIVE_ATTEMPTS) throw listingError;
+      return { fits: false, archiveFailed: true, reason: listingError.message };
+    }
     // `ignoreChanges` is for files a game replaces whole on the standby: on the
     // running primary every change counts.
     let unchanged = backupProfiles.sameListings(listings, after, deep ? null : profile.ignoreChanges);
@@ -1523,7 +1531,18 @@ async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, 
     if (unchanged) break;
     if (last) return keptChanging();
     log.info(`Backup profile ${profile.id}: ${appname}/${component} changed while archiving; writing the archive again`);
-    await replan(after);
+    // The first rewrite is immediate, which is enough for a single write. Only
+    // an attempt the profile asks for beyond that lets the sync finish first.
+    const extra = attempt >= PROFILE_ARCHIVE_ATTEMPTS;
+    const syncing = extra && !options.onPrimary;
+    if (syncing) await pause();
+    try {
+      await replan(syncing ? null : after);
+    } catch (listingError) {
+      // Before an extra attempt the full backup is still there to take.
+      if (!extra) throw listingError;
+      return { fits: false, archiveFailed: true, reason: `the files changed while archiving; ${listingError.message}` };
+    }
     if (!plan.fits) return plan;
   }
 

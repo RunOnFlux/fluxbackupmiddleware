@@ -111,6 +111,12 @@
  * with this server's clock: a node 10 s or more off gets no wait, while the
  * before and after comparison does not depend on either clock.
  *
+ * `archiveAttempts` (a profile option, a number): how many times the archive is
+ * written while its files keep changing before the full backup is taken (2
+ * without it). A standby waits before each one past the second. For a game
+ * whose full backup is far larger than this archive and whose writes are over
+ * in a moment.
+ *
  * `restoreClear` (a profile option, [{ folder, name }]): what a restore of
  * this profile's archive removes besides the entries it replaces, in each
  * folder matching `folder` (relative to appdata, `*` for one path segment)
@@ -749,6 +755,8 @@ module.exports = [
     match: { name: 'dragonwilds', repotag: 'dragonwilds', component: '^dragonwilds' },
     // The .sav files sit in the listed SaveGames folder.
     primarySafe: true,
+    // A save is written in a moment and the full backup is a few gigabytes.
+    archiveAttempts: 3,
     include: [
       // The world .sav files.
       { path: 'RSDragonwilds/Saved/SaveGames', required: true, mustContain: /\.sav$/i },

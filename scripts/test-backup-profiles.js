@@ -489,7 +489,10 @@ async function main() {
       return { run, sources };
     };
     const shallowProfile = { ...profile, primarySafe: true };
-    const deepProfile = { ...profile, primarySafe: false, primaryDeep: true };
+    // With the default number of attempts; the profile's own is tested further on.
+    const deepProfile = {
+      ...profile, primarySafe: false, primaryDeep: true, archiveAttempts: undefined,
+    };
     const rewrite = () => { deepSave.modifiedAt = new Date(Date.parse(deepSave.modifiedAt) + 1000).toISOString(); };
 
     const shallow = await takeOnPrimary(shallowProfile, { meanwhile: rewrite });
@@ -613,6 +616,157 @@ async function main() {
       await takeOnStandby(['File operation failed (exit 2): tar: No space left on device']),
       { waited: 0, written: 1, full: true },
       'any other failure is not retried',
+    );
+    // A profile may ask for more attempts before the full backup, each waited for.
+    const patient = { ...deepProfile, archiveAttempts: 3 };
+    const takePatient = async (details) => {
+      calls.length = 0;
+      routes = [treeRoute, anyCreateFolder, ...tarSays(details), freeSpace(20 * 1024 ** 3), removeRoute(), fullBackupRoute, ...listingRoutes];
+      const taken = await clocked(async () => ({
+        run: await fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, [COMPONENT], { [COMPONENT]: patient }),
+      }));
+      return {
+        waited: taken.waits.filter((ms) => ms === 90 * 1000).length,
+        written: calls.filter((r) => r.url.endsWith('/apps/compressobject')).length,
+        full: calls.some((r) => r.url.endsWith('/apps/appendbackuptask')),
+      };
+    };
+    assert.deepStrictEqual(await takePatient([CHANGED, CHANGED, null]), { waited: 2, written: 3, full: false });
+    assert.deepStrictEqual(await takePatient([CHANGED]), { waited: 2, written: 3, full: true });
+    // The listing changing under the archive: rewritten at once the first time,
+    // and only an extra attempt waits.
+    const plain = { ...patient, archiveAttempts: undefined };
+    const takeChanging = async (times, chosen = patient, options = undefined) => {
+      let listings = 0;
+      const changing = {
+        match: (r) => treeRoute.match(r) && decodeURIComponent(r.url).endsWith('Saved/SaveGames'),
+        reply: async (r) => {
+          const saves = await treeRoute.reply(r);
+          saves.data.data[0].size += Math.min(listings, times);
+          listings += 1;
+          return saves;
+        },
+      };
+      calls.length = 0;
+      routes = [changing, treeRoute, anyCreateFolder, ...tarSays([null]), freeSpace(20 * 1024 ** 3), removeRoute(), fullBackupRoute, ...listingRoutes];
+      const taken = await clocked(async () => ({
+        run: await fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, [COMPONENT], { [COMPONENT]: chosen }, null, options),
+      }));
+      return {
+        waited: taken.waits.filter((ms) => ms === 90 * 1000).length,
+        written: calls.filter((r) => r.url.endsWith('/apps/compressobject')).length,
+        full: calls.filter((r) => r.url.endsWith('/apps/appendbackuptask')).length,
+      };
+    };
+    assert.deepStrictEqual(await takeChanging(1), { waited: 0, written: 2, full: 0 });
+    assert.deepStrictEqual(await takeChanging(2), { waited: 1, written: 3, full: 0 });
+    // Settled during the wait: only a listing taken after it can tell.
+    assert.deepStrictEqual(await takeChanging(3), { waited: 1, written: 3, full: 0 });
+    assert.deepStrictEqual(await takeChanging(99), { waited: 1, written: 3, full: 1 });
+    assert.deepStrictEqual(await takeChanging(99, plain), { waited: 0, written: 2, full: 1 });
+    // On the primary: the third attempt too, no wait added and never the full one.
+    const primary = { ...profile, archiveAttempts: 3 };
+    assert.deepStrictEqual(await takeChanging(2, primary, { onPrimary: true }), { waited: 0, written: 3, full: 0 });
+    assert.deepStrictEqual(await takeChanging(99, primary, { onPrimary: true }), { waited: 0, written: 3, full: 0 });
+
+    // A profile without the option whose new listing fails still leaves the
+    // attempt to another node, as before.
+    let checked = 0;
+    const unsettling = {
+      ...plain,
+      include: plain.include.map((entry, i) => (i ? entry : {
+        ...entry,
+        validate: () => {
+          checked += 1;
+          return checked === 2 ? { reason: 'still arriving', unsettled: true } : null;
+        },
+      })),
+    };
+    let listedSaves = 0;
+    const changedThenGone = {
+      match: (r) => treeRoute.match(r) && decodeURIComponent(r.url).endsWith('Saved/SaveGames'),
+      reply: async (r) => {
+        listedSaves += 1;
+        if (listedSaves > 2) return { status: 200, headers: {}, data: { status: 'error', data: { message: 'socket hang up' } } };
+        const saves = await treeRoute.reply(r);
+        saves.data.data[0].size += listedSaves;
+        return saves;
+      },
+    };
+    calls.length = 0;
+    routes = [changedThenGone, treeRoute, anyCreateFolder, ...tarSays([null]), freeSpace(20 * 1024 ** 3), removeRoute(), fullBackupRoute, ...listingRoutes];
+    const left = await clocked(async () => ({
+      run: await fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, [COMPONENT], { [COMPONENT]: unsettling }),
+    }));
+    assert.strictEqual(left.run.status, 'failed');
+    assert(!calls.some((r) => r.url.endsWith('/apps/appendbackuptask')));
+
+    // Right after the first or second archive, a listing that fails leaves the
+    // attempt to another node, whatever the profile.
+    const takeUnlistableFrom = async (from, chosen, details) => {
+      let listings = 0;
+      const gone = {
+        match: (r) => treeRoute.match(r) && decodeURIComponent(r.url).endsWith('Saved/SaveGames'),
+        reply: async (r) => {
+          listings += 1;
+          if (listings >= from) return { status: 200, headers: {}, data: { status: 'error', data: { message: 'socket hang up' } } };
+          return treeRoute.reply(r);
+        },
+      };
+      calls.length = 0;
+      routes = [gone, treeRoute, anyCreateFolder, ...tarSays(details), freeSpace(20 * 1024 ** 3), removeRoute(), fullBackupRoute, ...listingRoutes];
+      const taken = await clocked(async () => ({
+        run: await fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, [COMPONENT], { [COMPONENT]: chosen }),
+      }));
+      return { status: taken.run.status, full: calls.filter((r) => r.url.endsWith('/apps/appendbackuptask')).length };
+    };
+    const leftToAnotherNode = { status: 'failed', full: 0 };
+    assert.deepStrictEqual(await takeUnlistableFrom(2, patient, [null]), leftToAnotherNode);
+    assert.deepStrictEqual(await takeUnlistableFrom(2, plain, [null]), leftToAnotherNode);
+    assert.deepStrictEqual(await takeUnlistableFrom(3, patient, [CHANGED, null]), leftToAnotherNode);
+    assert.deepStrictEqual(await takeUnlistableFrom(3, plain, [CHANGED, null]), leftToAnotherNode);
+
+    // A listing that fails after that wait still ends in the full backup.
+    let savesListed = 0;
+    const changedThenUnlistable = {
+      match: (r) => treeRoute.match(r) && decodeURIComponent(r.url).endsWith('Saved/SaveGames'),
+      reply: async (r) => {
+        savesListed += 1;
+        if (savesListed > 3) return { status: 200, headers: {}, data: { status: 'error', data: { message: 'socket hang up' } } };
+        const saves = await treeRoute.reply(r);
+        saves.data.data[0].size += savesListed - 1;
+        return saves;
+      },
+    };
+    calls.length = 0;
+    routes = [changedThenUnlistable, treeRoute, anyCreateFolder, ...tarSays([null]), freeSpace(20 * 1024 ** 3), removeRoute(), fullBackupRoute, ...listingRoutes];
+    await clocked(async () => ({
+      run: await fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, [COMPONENT], { [COMPONENT]: patient }),
+    }));
+    assert.strictEqual(savesListed, 4, 'listed, compared twice, listed again after the wait');
+    assert(calls.some((r) => r.url.endsWith('/apps/appendbackuptask')), 'the full backup is still taken');
+    // So does one that fails after the extra archive.
+    savesListed = 0;
+    const unlistableAtLast = {
+      ...changedThenUnlistable,
+      reply: async (r) => {
+        savesListed += 1;
+        // The plan, then a listing after each of two failed tars, then this one.
+        return savesListed > 3
+          ? { status: 200, headers: {}, data: { status: 'error', data: { message: 'socket hang up' } } }
+          : treeRoute.reply(r);
+      },
+    };
+    calls.length = 0;
+    routes = [unlistableAtLast, treeRoute, anyCreateFolder, ...tarSays([CHANGED, CHANGED, null]), freeSpace(20 * 1024 ** 3), removeRoute(), fullBackupRoute, ...listingRoutes];
+    await clocked(async () => ({
+      run: await fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, [COMPONENT], { [COMPONENT]: patient }),
+    }));
+    assert.strictEqual(savesListed, 4);
+    assert(calls.some((r) => r.url.endsWith('/apps/appendbackuptask')), 'the full backup is still taken');
+    assert.deepStrictEqual(
+      allProfiles.filter((entry) => entry.archiveAttempts).map((entry) => [entry.id, entry.archiveAttempts]),
+      [['dragonwilds-world', 3]],
     );
     // A listing that fails after the wait still ends in the full backup.
     let failed = false;
