@@ -652,6 +652,25 @@ async function main() {
     }));
     assert.strictEqual(savesListed, 3, 'listed, compared, listed again after the wait');
     assert(calls.some((r) => r.url.endsWith('/apps/appendbackuptask')), 'the full backup is still taken');
+    // So does one that fails after the extra archive.
+    savesListed = 0;
+    const unlistableAtLast = {
+      ...changedThenUnlistable,
+      reply: async (r) => {
+        savesListed += 1;
+        // The plan, then a listing after each of two failed tars, then this one.
+        return savesListed > 3
+          ? { status: 200, headers: {}, data: { status: 'error', data: { message: 'socket hang up' } } }
+          : treeRoute.reply(r);
+      },
+    };
+    calls.length = 0;
+    routes = [unlistableAtLast, treeRoute, anyCreateFolder, ...tarSays([CHANGED, CHANGED, null]), freeSpace(20 * 1024 ** 3), removeRoute(), fullBackupRoute, ...listingRoutes];
+    await clocked(async () => ({
+      run: await fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, [COMPONENT], { [COMPONENT]: patient }),
+    }));
+    assert.strictEqual(savesListed, 4);
+    assert(calls.some((r) => r.url.endsWith('/apps/appendbackuptask')), 'the full backup is still taken');
     assert.deepStrictEqual(
       allProfiles.filter((entry) => entry.archiveAttempts).map((entry) => entry.id),
       ['dragonwilds-world'],

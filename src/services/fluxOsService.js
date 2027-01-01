@@ -1513,7 +1513,14 @@ async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, 
       continue; // eslint-disable-line no-continue
     }
 
-    const after = await listAll();
+    let after;
+    try {
+      after = await listAll();
+    } catch (listingError) {
+      // On an attempt only this profile asks for, the full backup is still there.
+      if (attempt <= PROFILE_ARCHIVE_ATTEMPTS) throw listingError;
+      return { fits: false, archiveFailed: true, reason: listingError.message };
+    }
     // `ignoreChanges` is for files a game replaces whole on the standby: on the
     // running primary every change counts.
     let unchanged = backupProfiles.sameListings(listings, after, deep ? null : profile.ignoreChanges);
