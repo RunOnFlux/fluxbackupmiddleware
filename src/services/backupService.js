@@ -2686,8 +2686,13 @@ async function getRestoreRules(req, res) {
   }
 }
 
-/** A component no backup ever held more than this of had no data in it. */
-const EMPTY_ARCHIVE_MAX_BYTES = 4096;
+/**
+ * A component no backup ever held more than this of had no data in it. Measured
+ * with the node's tar: an empty folder makes 111 bytes, 134 with the sync
+ * marker, and a single 1 byte file 145. Too low only fails a run as before; too
+ * high leaves out a component that was emptied.
+ */
+const EMPTY_ARCHIVE_MAX_BYTES = 140;
 
 /** Failures of the secondary node itself, which the primary may not share. */
 const PRIMARY_FALLBACK_STAGES = ['node_selection', 'node_auth', 'create_backup', 'backup_interrupted'];
@@ -2795,7 +2800,7 @@ async function processAutomaticBackupInternal() {
     log.info(`Processing automatic backup for app: ${appname} (marketplace=${Number(isMarketplace) === 1}, intervalHours=${scheduleHours})`);
 
     const componentProfiles = await resolveBackupProfiles(appname, componentList);
-    // An empty archive is a few hundred bytes of folder names.
+    // Whether a kept backup of it held anything.
     const hadData = async (component) => (await dbCli.execute(
       `SELECT taskId FROM tasks WHERE appname = ? AND component = ?
        AND uploaded = 1 AND removedFromFluxdrive = 0 AND filesize > ? LIMIT 1`,
