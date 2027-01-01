@@ -660,6 +660,8 @@ async function main() {
     };
     assert.deepStrictEqual(await takeChanging(1), { waited: 0, written: 2, full: 0 });
     assert.deepStrictEqual(await takeChanging(2), { waited: 1, written: 3, full: 0 });
+    // Settled during the wait: only a listing taken after it can tell.
+    assert.deepStrictEqual(await takeChanging(3), { waited: 1, written: 3, full: 0 });
     assert.deepStrictEqual(await takeChanging(99), { waited: 1, written: 3, full: 1 });
     assert.deepStrictEqual(await takeChanging(99, plain), { waited: 0, written: 2, full: 1 });
     // On the primary: the third attempt too, no wait added and never the full one.
@@ -698,6 +700,31 @@ async function main() {
     }));
     assert.strictEqual(left.run.status, 'failed');
     assert(!calls.some((r) => r.url.endsWith('/apps/appendbackuptask')));
+
+    // Right after the first or second archive, a listing that fails leaves the
+    // attempt to another node, whatever the profile.
+    const takeUnlistableFrom = async (from, chosen, details) => {
+      let listings = 0;
+      const gone = {
+        match: (r) => treeRoute.match(r) && decodeURIComponent(r.url).endsWith('Saved/SaveGames'),
+        reply: async (r) => {
+          listings += 1;
+          if (listings >= from) return { status: 200, headers: {}, data: { status: 'error', data: { message: 'socket hang up' } } };
+          return treeRoute.reply(r);
+        },
+      };
+      calls.length = 0;
+      routes = [gone, treeRoute, anyCreateFolder, ...tarSays(details), freeSpace(20 * 1024 ** 3), removeRoute(), fullBackupRoute, ...listingRoutes];
+      const taken = await clocked(async () => ({
+        run: await fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, [COMPONENT], { [COMPONENT]: chosen }),
+      }));
+      return { status: taken.run.status, full: calls.filter((r) => r.url.endsWith('/apps/appendbackuptask')).length };
+    };
+    const leftToAnotherNode = { status: 'failed', full: 0 };
+    assert.deepStrictEqual(await takeUnlistableFrom(2, patient, [null]), leftToAnotherNode);
+    assert.deepStrictEqual(await takeUnlistableFrom(2, plain, [null]), leftToAnotherNode);
+    assert.deepStrictEqual(await takeUnlistableFrom(3, patient, [CHANGED, null]), leftToAnotherNode);
+    assert.deepStrictEqual(await takeUnlistableFrom(3, plain, [CHANGED, null]), leftToAnotherNode);
 
     // A listing that fails after that wait still ends in the full backup.
     let savesListed = 0;
@@ -738,8 +765,8 @@ async function main() {
     assert.strictEqual(savesListed, 4);
     assert(calls.some((r) => r.url.endsWith('/apps/appendbackuptask')), 'the full backup is still taken');
     assert.deepStrictEqual(
-      allProfiles.filter((entry) => entry.archiveAttempts).map((entry) => entry.id),
-      ['dragonwilds-world'],
+      allProfiles.filter((entry) => entry.archiveAttempts).map((entry) => [entry.id, entry.archiveAttempts]),
+      [['dragonwilds-world', 3]],
     );
     // A listing that fails after the wait still ends in the full backup.
     let failed = false;
