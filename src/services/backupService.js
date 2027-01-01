@@ -2688,10 +2688,10 @@ async function getRestoreRules(req, res) {
 
 /**
  * A component no backup ever held more than this of had no data in it. Measured
- * with tar as the node runs it (as root): an empty folder makes 105 bytes, 128
- * to 134 with the sync marker, and a single 1 byte file at least 140. Empty
- * subfolders can pass it too. Too low only fails a run as before; too high
- * leaves out a component that was emptied.
+ * with tar run as root: an empty folder makes about 105 bytes, about 130 with a
+ * marker folder, and a small named file about 150 (only a file of a byte or two
+ * can fall below). Empty subfolders can pass it too. Too low only fails a run as
+ * before; too high leaves out a component that was emptied.
  */
 const EMPTY_ARCHIVE_MAX_BYTES = 136;
 
