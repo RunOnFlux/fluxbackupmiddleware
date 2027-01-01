@@ -899,7 +899,7 @@ async function removeTaskFile(task) {
          (uploaded = 1 AND hash = ?)
          OR (uploaded = 0 AND finishTime = 0 AND fails < ? AND filesize = ?))
        LIMIT 1`,
-      [task.taskId, task.hash, TASK_MAX_FAILURES, task.filesize],
+      [task.taskId, task.hash, TASK_MAX_FAILURES, task.filesize ?? null],
     );
     let result = { status: 'success' };
     if (others.length > 0) {

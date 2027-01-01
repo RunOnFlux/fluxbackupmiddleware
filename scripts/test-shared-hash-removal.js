@@ -165,6 +165,8 @@ async function main() {
     config.quotaPerUser = 51 / (1024 ** 3);
     assert.strictEqual(await testHooks.ensureUserQuotaForDownloadedTask(rows[19]), true);
     assert.strictEqual(remaining().length, 5);
+    // An upload of another size is not taken for any of them.
+    assert.strictEqual(rmCalls.length, 14);
 
     // Expired apps are taken ten at a time: the first ten no longer block the rest.
     fluxOS.getBlockHeight = async () => 3000000;
