@@ -1310,7 +1310,12 @@ async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, 
       log.info(`Backup profile ${profile.id}: ${appname}/${component} changed while being read; writing the archive again`);
       // On a standby the sync is given time to finish what it was bringing.
       if (!options.onPrimary) await pause();
-      await replan(null);
+      try {
+        await replan(null);
+      } catch (listingError) {
+        // The archive already failed, so there is still the full backup to take.
+        return { fits: false, archiveFailed: true, reason: `${reason}; ${listingError.message}` };
+      }
       if (!plan.fits) return plan;
       continue; // eslint-disable-line no-continue
     }
