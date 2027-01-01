@@ -2688,11 +2688,12 @@ async function getRestoreRules(req, res) {
 
 /**
  * A component no backup ever held more than this of had no data in it. Measured
- * with the node's tar: an empty folder makes 111 bytes, 134 with the sync
- * marker, and a single 1 byte file 145. Too low only fails a run as before; too
- * high leaves out a component that was emptied.
+ * with tar as the node runs it (as root): an empty folder makes 105 bytes, 128
+ * to 134 with the sync marker, and a single 1 byte file at least 140. Empty
+ * subfolders can pass it too. Too low only fails a run as before; too high
+ * leaves out a component that was emptied.
  */
-const EMPTY_ARCHIVE_MAX_BYTES = 140;
+const EMPTY_ARCHIVE_MAX_BYTES = 136;
 
 /** Failures of the secondary node itself, which the primary may not share. */
 const PRIMARY_FALLBACK_STAGES = ['node_selection', 'node_auth', 'create_backup', 'backup_interrupted'];
