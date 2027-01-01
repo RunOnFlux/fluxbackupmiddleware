@@ -933,6 +933,8 @@ async function waitForCutBackup(node, zelidAuth, appname, componentList, before)
   let previous = null;
   let stalled = 0;
   let settled = 0;
+  // Listings that failed one after another: one now and then says nothing.
+  let failures = 0;
   for (let poll = 1; before && poll <= CUT_BACKUP_MAX_POLLS && stalled < CUT_BACKUP_STALL_POLLS; poll += 1) {
     await new Promise((resolve) => { setTimeout(resolve, CUT_BACKUP_POLL_MS); });
     let now = null;
@@ -941,15 +943,21 @@ async function waitForCutBackup(node, zelidAuth, appname, componentList, before)
     } catch (error) {
       log.warn(`Could not look for the cut backup of ${appname}: ${error.message}`);
     }
-    // One that was there before the request is an older run's.
-    const fresh = (now || []).map((file, i) => (file && file.create !== before[i]?.create ? `${file.create}:${file.size}` : ''));
-    const seen = fresh.join('|');
-    const unchanged = now !== null && seen === previous;
-    const ready = now !== null && (now || []).every((file, i) => fresh[i] && Number(file.size) > 0);
-    settled = ready && unchanged ? settled + 1 : 0;
-    if (settled >= CUT_BACKUP_SETTLED_POLLS) return;
-    stalled = now === null || unchanged || !fresh.some(Boolean) ? stalled + 1 : 0;
-    if (now !== null) previous = seen;
+    if (now === null) {
+      failures += 1;
+      if (failures >= CUT_BACKUP_STALL_POLLS) break;
+    } else {
+      failures = 0;
+      // One that was there before the request is an older run's.
+      const fresh = now.map((file, i) => (file && file.create !== before[i]?.create ? `${file.create}:${file.size}` : ''));
+      const seen = fresh.join('|');
+      const unchanged = seen === previous;
+      const ready = now.every((file, i) => fresh[i] && Number(file.size) > 0);
+      settled = ready && unchanged ? settled + 1 : 0;
+      if (settled >= CUT_BACKUP_SETTLED_POLLS) return;
+      stalled = unchanged || !fresh.some(Boolean) ? stalled + 1 : 0;
+      previous = seen;
+    }
   }
   const error = new Error('The node\'s answer was cut and no finished archive appeared; the app is not stopped again for another try on this node');
   error.failureStage = 'backup_interrupted';
@@ -966,8 +974,10 @@ async function requestFullBackupOnNode(node, zelidAuth, appname, componentList, 
     })),
   };
 
-  // What is there already, to tell this run's archives from an older one.
-  const before = await listFullArchives(node, zelidAuth, appname, componentList).catch((error) => {
+  // What is there already, to tell this run's archives from an older one. Tried
+  // twice: without it a cut answer cannot be picked up.
+  const list = () => listFullArchives(node, zelidAuth, appname, componentList);
+  const before = await list().catch(list).catch((error) => {
     log.warn(`Could not list the archives of ${appname} before its backup: ${error.message}`);
     return null;
   });

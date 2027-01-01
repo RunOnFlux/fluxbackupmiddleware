@@ -198,6 +198,18 @@ async function main() {
     assert.deepStrictEqual(names(result), ['web', 'db'], result.error);
     assert.strictEqual(result.components[1].backups.size, 40);
 
+    // A listing that fails every other time neither loses the archive nor, once
+    // before the request, the chance to pick it up.
+    let calls = 0;
+    creation = async (components, config) => cut(config);
+    archives = (component) => {
+      calls += 1;
+      if (calls % 2) throw new Error('listing failed');
+      return asked() ? [archive(component, 60, 5000)] : [];
+    };
+    result = await run(['web']);
+    assert.deepStrictEqual(names(result), ['web'], result.error);
+
     // The stage survives the credentials wrapper the dispatcher calls.
     creation = async (components, config) => cut(config);
     archives = () => [];
