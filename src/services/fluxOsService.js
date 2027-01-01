@@ -1387,7 +1387,9 @@ async function getVolumeAvailableBytes(node, zelidAuth, appname, component) {
  * container does not run. Syncthing still writes there, though, so the paths
  * are listed again once the archive is written: when anything changed, the
  * archive may hold half of a save, and it is written again from the new
- * listing. A listing whose `validate` finds a save still arriving (unsettled)
+ * listing. Tar failing because a file changed under it is the same thing seen
+ * earlier, and is written again after a wait. A listing whose `validate` finds
+ * a save still arriving (unsettled)
  * is listed again after PROFILE_UNSETTLED_WAIT_MS before giving up: the full
  * backup would only archive the same half-synced files, and fifty times more.
  *
@@ -1493,11 +1495,19 @@ async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, 
       });
     } catch (error) {
       const reason = error?.message || String(error);
-      // On the running server that is the game writing, not a node that cannot archive.
-      if (!options.onPrimary || !ARCHIVE_SOURCE_CHANGED.test(reason)) return { fits: false, archiveFailed: true, reason };
+      // A file changing under tar is the game writing on the primary, or sync on
+      // a standby, not a node that cannot archive.
+      if (!ARCHIVE_SOURCE_CHANGED.test(reason)) return { fits: false, archiveFailed: true, reason };
       if (last) return keptChanging();
       log.info(`Backup profile ${profile.id}: ${appname}/${component} changed while being read; writing the archive again`);
-      await replan(null);
+      // On a standby the sync is given time to finish what it was bringing.
+      if (!options.onPrimary) await pause();
+      try {
+        await replan(null);
+      } catch (listingError) {
+        // The archive already failed, so there is still the full backup to take.
+        return { fits: false, archiveFailed: true, reason: `${reason}; ${listingError.message}` };
+      }
       if (!plan.fits) return plan;
       continue; // eslint-disable-line no-continue
     }

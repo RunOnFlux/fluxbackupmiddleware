@@ -593,12 +593,43 @@ async function main() {
       assert.strictEqual(tar.run.status, 'completed', said);
       assert.strictEqual(tar.written, 2, said);
     }
-    // On a standby the same answer still goes to the full backup at once.
+    // On a standby it is sync bringing files in: waited for, then written again.
+    const takeOnStandby = async (details) => {
+      calls.length = 0;
+      routes = [treeRoute, anyCreateFolder, ...tarSays(details), freeSpace(20 * 1024 ** 3), removeRoute(), fullBackupRoute, ...listingRoutes];
+      const taken = await clocked(async () => ({
+        run: await fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, [COMPONENT], { [COMPONENT]: deepProfile }),
+      }));
+      return {
+        waited: taken.waits.filter((ms) => ms === 90 * 1000).length,
+        written: calls.filter((r) => r.url.endsWith('/apps/compressobject')).length,
+        full: calls.some((r) => r.url.endsWith('/apps/appendbackuptask')),
+      };
+    };
+    assert.deepStrictEqual(await takeOnStandby([CHANGED, null]), { waited: 1, written: 2, full: false });
+    // Still changing after that: the full backup, as before.
+    assert.deepStrictEqual(await takeOnStandby([CHANGED]), { waited: 1, written: 2, full: true });
+    assert.deepStrictEqual(
+      await takeOnStandby(['File operation failed (exit 2): tar: No space left on device']),
+      { waited: 0, written: 1, full: true },
+      'any other failure is not retried',
+    );
+    // A listing that fails after the wait still ends in the full backup.
+    let failed = false;
+    const unlistable = {
+      match: (r) => failed && treeRoute.match(r),
+      reply: () => ({ status: 200, headers: {}, data: { status: 'error', data: { message: 'socket hang up' } } }),
+    };
+    const [tarJob, operation] = tarSays([CHANGED]);
     calls.length = 0;
-    routes = [treeRoute, anyCreateFolder, ...tarSays([CHANGED]), freeSpace(20 * 1024 ** 3), removeRoute(), fullBackupRoute, ...listingRoutes];
-    await fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, [COMPONENT], { [COMPONENT]: deepProfile });
-    assert.strictEqual(calls.filter((r) => r.url.endsWith('/apps/compressobject')).length, 1, 'a standby is not retried');
-    assert(calls.some((r) => r.url.endsWith('/apps/appendbackuptask')));
+    routes = [unlistable, treeRoute, anyCreateFolder, tarJob, {
+      ...operation, reply: (r) => { failed = true; return operation.reply(r); },
+    }, freeSpace(20 * 1024 ** 3), removeRoute(), fullBackupRoute, ...listingRoutes];
+    await clocked(async () => ({
+      run: await fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, [COMPONENT], { [COMPONENT]: deepProfile }),
+    }));
+    assert(failed, 'the tar failed first');
+    assert(calls.some((r) => r.url.endsWith('/apps/appendbackuptask')), 'the full backup is still taken');
 
     // More folders than a comparison walks: said as such, and nothing written.
     const config = 'appdata/RSDragonwilds/Saved/Config';
