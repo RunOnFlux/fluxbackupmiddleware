@@ -1301,10 +1301,13 @@ async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, 
       });
     } catch (error) {
       const reason = error?.message || String(error);
-      // On the running server that is the game writing, not a node that cannot archive.
-      if (!options.onPrimary || !ARCHIVE_SOURCE_CHANGED.test(reason)) return { fits: false, archiveFailed: true, reason };
+      // A file changing under tar is the game writing on the primary, or sync on
+      // a standby, not a node that cannot archive.
+      if (!ARCHIVE_SOURCE_CHANGED.test(reason)) return { fits: false, archiveFailed: true, reason };
       if (last) return keptChanging();
       log.info(`Backup profile ${profile.id}: ${appname}/${component} changed while being read; writing the archive again`);
+      // On a standby the sync is given time to finish what it was bringing.
+      if (!options.onPrimary) await pause();
       await replan(null);
       if (!plan.fits) return plan;
       continue; // eslint-disable-line no-continue
