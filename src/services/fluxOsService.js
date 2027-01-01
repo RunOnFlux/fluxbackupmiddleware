@@ -912,6 +912,8 @@ async function requestFullBackupOnNode(node, zelidAuth, appname, componentList, 
       ? `Flux node did not confirm backup completion: ${detail}`
       : 'Flux node did not confirm backup completion');
     error.response = { status: backupResponse.status };
+    // Whole: the message above is cut short, and every component counts.
+    error.refusal = lastLine;
     throw error;
   }
 
@@ -1085,6 +1087,71 @@ async function removeVolumeObject(node, zelidAuth, appname, component, object) {
   } catch (error) {
     error.endpoint = endpoint;
     throw error;
+  }
+}
+
+const NOTHING_INDEXED = /^(.+?): nothing in the sync index yet - cannot confirm this copy holds the data$/;
+
+/**
+ * The components a node refused to back up only because its sync index holds
+ * nothing for them; empty for any other answer.
+ */
+function componentsWithNothingIndexed(refusal) {
+  const summary = /^Refusing to back up an incomplete copy - (.+)\. Back up from /.exec(refusal || '')?.[1];
+  const named = (summary ? summary.split('; ') : []).map((part) => NOTHING_INDEXED.exec(part)?.[1]);
+  return named.every(Boolean) ? named : [];
+}
+
+/** How many folders are looked through before a volume is not called empty. */
+const EMPTY_CHECK_MAX_FOLDERS = 50;
+const SYNC_MARKERS = new Set(['.stfolder', '.stignore']);
+
+/** Whether a component's appdata holds no byte of the app's, on the given node. */
+async function holdsNothing(node, zelidAuth, appname, component) {
+  const folders = ['appdata'];
+  for (let i = 0; i < folders.length; i += 1) {
+    if (i >= EMPTY_CHECK_MAX_FOLDERS) return false;
+    const entries = await listVolumeFolder(node, zelidAuth, appname, component, folders[i]);
+    // A folder that cannot be found proves nothing about what it held.
+    if (!entries) return false;
+    const own = entries.filter((entry) => !SYNC_MARKERS.has(entry.name));
+    if (own.some((entry) => !entry.isDirectory && !(entry.isFile && entry.size === 0))) return false;
+    own.filter((entry) => entry.isDirectory).forEach((entry) => folders.push(`${folders[i]}/${entry.name}`));
+  }
+  return true;
+}
+
+/**
+ * The full backup, leaving out components that hold nothing. A node refuses the
+ * whole app when one synced component has nothing in its sync index, which an
+ * empty helper (ddns) never has. Emptiness is read on the primary: an empty
+ * standby is the very thing the node is guarding against.
+ *
+ * @returns {Promise<string[]>} the components backed up
+ */
+async function requestFullBackup(node, zelidAuth, appname, componentList, diagnostics, reachPrimary) {
+  try {
+    await requestFullBackupOnNode(node, zelidAuth, appname, componentList, diagnostics);
+    return componentList;
+  } catch (error) {
+    const named = componentsWithNothingIndexed(error.refusal);
+    const rest = componentList.filter((component) => !named.includes(component));
+    if (!reachPrimary || named.length === 0 || rest.length === 0) throw error;
+    try {
+      const primary = await reachPrimary();
+      for (let i = 0; i < named.length; i += 1) {
+        if (!await holdsNothing(primary.node, primary.zelidAuth, appname, named[i])) throw error;
+      }
+    } catch (checkError) {
+      if (checkError !== error) log.warn(`Could not see on the primary whether ${named.join(', ')} of ${appname} is empty: ${checkError.message}`);
+      throw error;
+    }
+    log.info(`Leaving ${named.join(', ')} of ${appname} out of the backup: nothing in it on the primary`);
+    diagnostics.push({
+      check: 'Empty components', outcome: 'skipped', node, detail: `Nothing to back up in ${named.join(', ')}`,
+    });
+    await requestFullBackupOnNode(node, zelidAuth, appname, rest, diagnostics);
+    return rest;
   }
 }
 
@@ -1415,14 +1482,16 @@ async function createBackupTaskOnNode(node, zelidAuth, appname, componentList, c
       }
     }
 
+    // The components with an archive to fetch.
+    let wanted = componentList;
     if (!profiled) {
-      await requestFullBackupOnNode(node, zelidAuth, appname, componentList, diagnostics);
+      wanted = await requestFullBackup(node, zelidAuth, appname, componentList, diagnostics, reachPrimary);
     }
 
     // Get volume mount paths for all components upfront
     const componentMounts = {};
-    for (let i = 0; i < componentList.length; i += 1) {
-      const component = componentList[i];
+    for (let i = 0; i < wanted.length; i += 1) {
+      const component = wanted[i];
       try {
         const volumeEndpoint = `${node}/backup/getvolumedataofcomponent/${appname}/${component}/B/0/mount`;
         const volumeResponse = await authenticatedNodeRequest({
@@ -1472,7 +1541,7 @@ async function createBackupTaskOnNode(node, zelidAuth, appname, componentList, c
     while (!backupReady && statusCheckCount < maxStatusChecks) {
       try {
         // Check if backup files exist for the first component as indicator
-        const firstComponent = componentList[0];
+        const firstComponent = wanted[0];
         const firstMount = componentMounts[firstComponent];
 
         if (!firstMount) {
@@ -1543,8 +1612,8 @@ async function createBackupTaskOnNode(node, zelidAuth, appname, componentList, c
     const backupResults = [];
     const maxRetries = 10;
 
-    for (let i = 0; i < componentList.length; i += 1) {
-      const component = componentList[i];
+    for (let i = 0; i < wanted.length; i += 1) {
+      const component = wanted[i];
       let componentBackupData = null;
       let retryCount = 0;
       let lastComponentFailure = null;
@@ -1664,7 +1733,7 @@ async function createBackupTaskOnNode(node, zelidAuth, appname, componentList, c
       appname,
       status: 'completed',
       components: backupResults,
-      totalComponents: componentList.length,
+      totalComponents: wanted.length,
       successfulComponents: backupResults.filter((r) => r.backups && r.backups.length > 0).length,
       diagnostics,
     };
@@ -1757,11 +1826,13 @@ async function createBackupTaskWithTeamCredentials(
     }
 
     // A profiled backup may need the primary for its marker (see
-    // ensureProfileMarker), reached with the credential the standby accepted.
+    // ensureProfileMarker), and a refused full one to see that a component is
+    // empty (see requestFullBackup). Reached with the credential the standby
+    // accepted.
     // Asked for at most once, and only when needed. On the primary the marker
     // is made in place.
     let primaryAccess = null;
-    const reachPrimary = componentProfiles && !options.onPrimary ? () => {
+    const reachPrimary = !options.onPrimary ? () => {
       primaryAccess = primaryAccess || (async () => {
         const address = await getPrimaryNodeAddress(appname, []);
         if (!address) throw new Error('the primary node could not be identified');

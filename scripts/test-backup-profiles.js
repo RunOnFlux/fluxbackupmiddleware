@@ -878,7 +878,7 @@ async function main() {
     assert.deepStrictEqual(logins, [NODE, PRIMARY]);
     assert.deepStrictEqual(reached[0], { node: PRIMARY, zelidAuth: `auth@${PRIMARY}` });
     assert.strictEqual(reached[1], reached[0]);
-    // No profiles: no primary.
+    // No profiles: the primary is there for a refused empty component, unasked.
     seen.length = 0;
     await fluxOS.createBackupTaskWithTeamCredentials(
       NODE,
@@ -887,7 +887,7 @@ async function main() {
       async () => ({ zelidAuth: 'auth', diagnostics: [] }),
       async (...args) => { seen.push(args); return { status: 'completed', components: [] }; },
     );
-    assert.strictEqual(seen[0][5], null);
+    assert.strictEqual(typeof seen[0][5], 'function');
 
     // --- Valheim -------------------------------------------------------------------
     const VAPP = 'valheim1790000000000';
