@@ -928,6 +928,17 @@ async function main() {
     assert.match(unsettledReason(worlds.validate([dir('W', 10, [file('_main.1.db2', 9)])])), /no _main\.N\.ok/, 'a first save in progress');
     assert.strictEqual(worlds.validate([file('Old.db', 9000), file('Old.fwl', 40)]), null, 'a pre-1.0 world');
     assert.match(unsettledReason(worlds.validate([file('Old.db', 9000)])), /Old\.db has no Old\.fwl/);
+    // A copy left there for weeks (valheim1777035136949) blocked every backup.
+    const day = 24 * 60;
+    const leftover = file('Dedicated_backup_20260909-133752.db', 9000, 100 * day);
+    assert.strictEqual(worlds.validate([dir('localhost', 1, committed), leftover]), null);
+    assert.strictEqual(worlds.validate([leftover]), 'no world', 'a leftover is not a world');
+    assert.match(unsettledReason(worlds.validate([file('New.db', 9000, day - 5)])), /New\.db has no New\.fwl/);
+    const oldHalf = dir('copy', 9, [file('_main.1.db2', 9, 2 * day)]);
+    assert.strictEqual(worlds.validate([dir('localhost', 1, committed), oldHalf]), null);
+    assert.match(unsettledReason(worlds.validate([dir('W', 9, [file('_main.1.db2', 9, 2 * day), file('_main.1.fwl2', 9, 1)])])), /no _main\.N\.ok/);
+    const undated = { ...leftover, modifiedAt: undefined };
+    assert.match(unsettledReason(worlds.validate([undated])), /has no/, 'no time, no leftover');
     assert.strictEqual(worlds.validate([]), 'no world');
     assert.strictEqual(worlds.validate([dir('empty', 0, [])]), 'no world');
     assert.strictEqual(worlds.validate([dir('localhost', 1, committed), dir('Vally2026', 1, halfSynced)]) !== null, true, 'every world must be committed');
