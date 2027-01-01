@@ -882,17 +882,19 @@ function authenticatedNodeRequest(options) {
  */
 const fullArchiveName = (component) => `backup_${component.toLowerCase()}.tar.gz`;
 
-/** How often a cut backup is looked for, and for how long. */
+/** How often a cut backup is looked for. */
 const CUT_BACKUP_POLL_MS = 30 * 1000;
-/** Polls with no new archive at all before it is given up: tar never started. */
-const CUT_BACKUP_START_POLLS = 10;
+/** Polls in which nothing appeared or grew before it is given up: 5 minutes. */
+const CUT_BACKUP_STALL_POLLS = 10;
 /**
- * 15 minutes. A node archives at 3 MB/s or more, measured wall clock on full
- * backups, and FluxDrive takes 5 GiB at most.
+ * 35 minutes in all. A node archives at 3 MB/s or more, measured wall clock on
+ * full backups, and FluxDrive takes 5 GiB at most: 29 minutes.
  */
-const CUT_BACKUP_MAX_POLLS = 30;
-/** Polls in a row an archive keeps its size before it is fetched. */
+const CUT_BACKUP_MAX_POLLS = 70;
+/** Polls in a row the archives keep their size before they are fetched. */
 const CUT_BACKUP_SETTLED_POLLS = 2;
+/** How FluxOS answers a listing of a folder with no archive in it. */
+const NO_ARCHIVE_LISTED = /no matching mount found/i;
 
 /** The full archive of each component as the node lists it, or null where there is none. */
 async function listFullArchives(node, zelidAuth, appname, componentList) {
@@ -908,7 +910,11 @@ async function listFullArchives(node, zelidAuth, appname, componentList) {
     const component = componentList[i];
     const { mount } = await get(`${node}/backup/getvolumedataofcomponent/${appname}/${component}/B/0/mount`, 10000);
     const folder = encodeURIComponent(`${mount}/backup/local`);
-    const files = await get(`${node}/backup/getlocalbackuplist/${folder}/B/0/true/${appname}`, 30000);
+    const files = await get(`${node}/backup/getlocalbackuplist/${folder}/B/0/true/${appname}`, 30000)
+      .catch((error) => {
+        if (NO_ARCHIVE_LISTED.test(error.message)) return [];
+        throw error;
+      });
     const name = fullArchiveName(component);
     archives.push((Array.isArray(files) ? files : []).find((file) => String(file.name).toLowerCase() === name) || null);
   }
@@ -925,9 +931,9 @@ async function listFullArchives(node, zelidAuth, appname, componentList) {
  */
 async function waitForCutBackup(node, zelidAuth, appname, componentList, before) {
   let previous = null;
+  let stalled = 0;
   let settled = 0;
-  let started = false;
-  for (let poll = 1; before && poll <= CUT_BACKUP_MAX_POLLS; poll += 1) {
+  for (let poll = 1; before && poll <= CUT_BACKUP_MAX_POLLS && stalled < CUT_BACKUP_STALL_POLLS; poll += 1) {
     await new Promise((resolve) => { setTimeout(resolve, CUT_BACKUP_POLL_MS); });
     let now = null;
     try {
@@ -936,16 +942,14 @@ async function waitForCutBackup(node, zelidAuth, appname, componentList, before)
       log.warn(`Could not look for the cut backup of ${appname}: ${error.message}`);
     }
     // One that was there before the request is an older run's.
-    const fresh = now ? now.map((file, i) => Boolean(file) && file.create !== before[i]?.create) : [];
-    started = started || fresh.some(Boolean);
-    const last = previous;
-    const same = Boolean(last) && fresh.length > 0
-      && now.every((file, i) => fresh[i] && Number(file.size) > 0
-        && file.size === last[i]?.size && file.create === last[i]?.create);
-    settled = same ? settled + 1 : 0;
+    const fresh = (now || []).map((file, i) => (file && file.create !== before[i]?.create ? `${file.create}:${file.size}` : ''));
+    const seen = fresh.join('|');
+    const unchanged = now !== null && seen === previous;
+    const ready = now !== null && (now || []).every((file, i) => fresh[i] && Number(file.size) > 0);
+    settled = ready && unchanged ? settled + 1 : 0;
     if (settled >= CUT_BACKUP_SETTLED_POLLS) return;
-    previous = now;
-    if (!started && poll >= CUT_BACKUP_START_POLLS) break;
+    stalled = now === null || unchanged || !fresh.some(Boolean) ? stalled + 1 : 0;
+    if (now !== null) previous = seen;
   }
   const error = new Error('The node\'s answer was cut and no finished archive appeared; the app is not stopped again for another try on this node');
   error.failureStage = 'backup_interrupted';
@@ -1226,20 +1230,26 @@ async function holdsNothing(node, zelidAuth, appname, component) {
  * The full backup, leaving out components that hold nothing. A node refuses the
  * whole app when one synced component has nothing in its sync index, which an
  * empty helper (ddns) never has. Emptiness is read on the primary: an empty
- * standby is the very thing the node is guarding against.
+ * standby is the very thing the node is guarding against. One that an earlier
+ * backup holds data of is never left out.
  *
  * @returns {Promise<{components: string[], cut: boolean}>} the components
  *   backed up, and whether their archives still have to be proven whole
  */
-async function requestFullBackup(node, zelidAuth, appname, componentList, diagnostics, reachPrimary) {
+async function requestFullBackup(node, zelidAuth, appname, componentList, diagnostics, reachPrimary, hadData) {
   try {
     const { cut } = await requestFullBackupOnNode(node, zelidAuth, appname, componentList, diagnostics);
     return { components: componentList, cut };
   } catch (error) {
     const named = componentsWithNothingIndexed(error.refusal);
     const rest = componentList.filter((component) => !named.includes(component));
-    if (!reachPrimary || named.length === 0 || rest.length === 0) throw error;
+    if (!reachPrimary || !hadData || named.length === 0 || rest.length === 0) throw error;
     try {
+      // Emptied since its last backup: that is a loss to report, and counting
+      // runs without it would age out the copies that still hold its data.
+      for (let i = 0; i < named.length; i += 1) {
+        if (await hadData(named[i])) throw error;
+      }
       const primary = await reachPrimary();
       for (let i = 0; i < named.length; i += 1) {
         if (!await holdsNothing(primary.node, primary.zelidAuth, appname, named[i])) throw error;
@@ -1584,7 +1594,7 @@ async function createBackupTaskOnNode(node, zelidAuth, appname, componentList, c
     // Archives whose creation was not confirmed are checked before the upload.
     let verify = false;
     if (!profiled) {
-      ({ components: wanted, cut: verify } = await requestFullBackup(node, zelidAuth, appname, componentList, diagnostics, reachPrimary));
+      ({ components: wanted, cut: verify } = await requestFullBackup(node, zelidAuth, appname, componentList, diagnostics, reachPrimary, options.hadData));
     }
 
     // Get volume mount paths for all components upfront
@@ -1959,7 +1969,6 @@ async function createBackupTaskWithTeamCredentials(
       options,
     );
     lastResult = backupResult;
-    failureStage = 'create_backup';
     diagnostics.push(...labelLoginDiagnostics(backupResult?.diagnostics, credential.label));
 
     if (backupResult && backupResult.status !== 'failed' && backupResult.components) {
@@ -1973,6 +1982,7 @@ async function createBackupTaskWithTeamCredentials(
       };
     }
 
+    failureStage = backupResult?.failureStage || 'create_backup';
     const hasAnotherCredential = index + 1 < credentials.length;
     if (!hasAnotherCredential || !isExplicitAuthorizationFailure(backupResult)) break;
     log.warn(`Backup creation for ${appname} was denied with ${credential.label} credentials; trying the next credentials`);

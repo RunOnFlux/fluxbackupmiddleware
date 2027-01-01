@@ -8,6 +8,7 @@ const { execFileSync } = require('child_process');
 const { assertCompleteTarGz } = require('../src/services/utils/archiveCheck');
 const log = require('../src/lib/log');
 const fluxOS = require('../src/services/fluxOsService');
+const Vault = require('../src/services/Vault');
 
 const NODE = 'https://203-0-113-10-16127.node.api.runonflux.io';
 const PRIMARY = 'https://203-0-113-11-16127.node.api.runonflux.io';
@@ -46,7 +47,12 @@ async function adapter(config) {
   found = /\/getvolumedataofcomponent\/[^/]+\/([^/]+)\//.exec(url);
   if (found) return reply(config, { status: 'success', data: { mount: `/mnt/${found[1]}` } });
   found = /\/getlocalbackuplist\/\/mnt\/([^/]+)\/backup\/local\//.exec(url);
-  if (found) return reply(config, { status: 'success', data: archives(found[1]) });
+  if (found) {
+    const listed = archives(found[1]);
+    return reply(config, listed.length
+      ? { status: 'success', data: listed }
+      : { status: 'error', data: { message: 'No matching mount found' } });
+  }
   if (url.includes('/apps/removeobject/')) return reply(config, { status: 'success' });
   throw new Error(`unexpected request ${url}`);
 }
@@ -99,14 +105,17 @@ const asked = () => requests.filter((url) => url.endsWith('/apps/appendbackuptas
 async function main() {
   const originals = { adapter: axios.defaults.adapter, timer: global.setTimeout, log: { ...log } };
   axios.defaults.adapter = adapter;
+  Vault.getKey = async (key) => (/^teamFluxID$|^teamPK$/.test(key) ? 'test' : null);
   global.setTimeout = (callback) => originals.timer(callback, 0);
   log.info = () => {};
   log.warn = () => {};
   log.error = () => {};
   const reachPrimary = async () => ({ node: PRIMARY, zelidAuth: 'primary' });
+  let had = [];
+  const hadData = async (component) => had.includes(component);
   const run = (components, primary = reachPrimary) => {
     requests = [];
-    return fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, components, null, primary);
+    return fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, components, null, primary, { hadData });
   };
   const names = (result) => result.components.filter((entry) => entry.host).map((entry) => entry.component);
   try {
@@ -117,6 +126,13 @@ async function main() {
     assert.deepStrictEqual(names(result), ['web', 'db'], result.error);
     assert.strictEqual(asked(), 2);
     assert(!requests.some((url) => url.includes('force')));
+
+    // An earlier backup held data of it: emptied since, which has to be seen.
+    had = ['ddns'];
+    result = await run(['web', 'ddns']);
+    assert.strictEqual(result.status, 'failed');
+    assert.strictEqual(asked(), 1);
+    had = [];
 
     // Anything on the primary, however deep, is data: the refusal stands.
     volumes.ddns['appdata/cache'] = [file('records', 1)];
@@ -167,6 +183,31 @@ async function main() {
     creation = async (components, config) => { asking = true; return cut(config); };
     result = await run(['web', 'db']);
     assert.strictEqual(result.failureStage, 'backup_interrupted');
+
+    // Nothing listed before the request, as after any uploaded backup; the
+    // second archive takes far longer than the five minutes a stall gets.
+    let polls = 0;
+    creation = async (components, config) => { polls = 0; return cut(config); };
+    archives = (component) => {
+      if (!asked()) return [];
+      if (component === 'web') return [archive(component, 50, 4000)];
+      polls += 1;
+      return [archive(component, Math.min(polls, 40), 4000)];
+    };
+    result = await run(['web', 'db']);
+    assert.deepStrictEqual(names(result), ['web', 'db'], result.error);
+    assert.strictEqual(result.components[1].backups.size, 40);
+
+    // The stage survives the credentials wrapper the dispatcher calls.
+    creation = async (components, config) => cut(config);
+    archives = () => [];
+    const wrapped = await fluxOS.createBackupTaskWithTeamCredentials(
+      NODE,
+      APP,
+      ['web'],
+      async () => ({ zelidAuth: 'auth', diagnostics: [] }),
+    );
+    assert.strictEqual(wrapped.failureStage, 'backup_interrupted', wrapped.error);
 
     // An answer that never came is no sign the node took the request.
     creation = async () => { throw new axios.AxiosError('connect ECONNREFUSED', 'ECONNREFUSED'); };

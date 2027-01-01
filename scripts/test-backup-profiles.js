@@ -935,9 +935,12 @@ async function main() {
     assert.strictEqual(worlds.validate([dir('localhost', 1, committed), leftover]), null);
     assert.strictEqual(worlds.validate([leftover]), 'no world', 'a leftover is not a world');
     assert.match(unsettledReason(worlds.validate([file('New.db', 9000, day - 5)])), /New\.db has no New\.fwl/);
-    const oldHalf = dir('copy', 9, [file('_main.1.db2', 9, 2 * day)]);
+    const oldHalf = dir('Dedicated_backup_20260909-133752', 9, [file('_main.1.db2', 9, 2 * day)]);
     assert.strictEqual(worlds.validate([dir('localhost', 1, committed), oldHalf]), null);
     assert.match(unsettledReason(worlds.validate([dir('W', 9, [file('_main.1.db2', 9, 2 * day), file('_main.1.fwl2', 9, 1)])])), /no _main\.N\.ok/);
+    // A world of the owner's, however old its half: it may still be arriving.
+    assert.match(unsettledReason(worlds.validate([dir('localhost', 1, committed), file('Second.db', 9000, 100 * day)])), /Second\.db has no/);
+    assert.match(unsettledReason(worlds.validate([dir('localhost', 1, committed), dir('Second', 9, [file('_main.7.db2', 9, 100 * day)])])), /no _main\.N\.ok/);
     const undated = { ...leftover, modifiedAt: undefined };
     assert.match(unsettledReason(worlds.validate([undated])), /has no/, 'no time, no leftover');
     assert.strictEqual(worlds.validate([]), 'no world');
