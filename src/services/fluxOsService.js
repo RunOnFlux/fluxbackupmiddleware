@@ -1527,7 +1527,12 @@ async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, 
     // A profile worth more attempts is worth letting the sync finish first.
     const syncing = profile.archiveAttempts && !options.onPrimary;
     if (syncing) await pause();
-    await replan(syncing ? null : after);
+    try {
+      await replan(syncing ? null : after);
+    } catch (listingError) {
+      // The new listing after the wait failed: there is still the full backup.
+      return { fits: false, archiveFailed: true, reason: `the files changed while archiving; ${listingError.message}` };
+    }
     if (!plan.fits) return plan;
   }
 

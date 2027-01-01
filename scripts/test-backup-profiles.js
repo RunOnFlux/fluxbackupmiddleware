@@ -633,6 +633,25 @@ async function main() {
     };
     assert.deepStrictEqual(await takePatient([CHANGED, CHANGED, null]), { waited: 2, written: 3, full: false });
     assert.deepStrictEqual(await takePatient([CHANGED]), { waited: 2, written: 3, full: true });
+    // A listing that fails after that wait still ends in the full backup.
+    let savesListed = 0;
+    const changedThenUnlistable = {
+      match: (r) => treeRoute.match(r) && decodeURIComponent(r.url).endsWith('Saved/SaveGames'),
+      reply: async (r) => {
+        savesListed += 1;
+        if (savesListed > 2) return { status: 200, headers: {}, data: { status: 'error', data: { message: 'socket hang up' } } };
+        const saves = await treeRoute.reply(r);
+        if (savesListed === 2) saves.data.data[0].size += 1;
+        return saves;
+      },
+    };
+    calls.length = 0;
+    routes = [changedThenUnlistable, treeRoute, anyCreateFolder, ...tarSays([null]), freeSpace(20 * 1024 ** 3), removeRoute(), fullBackupRoute, ...listingRoutes];
+    await clocked(async () => ({
+      run: await fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, [COMPONENT], { [COMPONENT]: patient }),
+    }));
+    assert.strictEqual(savesListed, 3, 'listed, compared, listed again after the wait');
+    assert(calls.some((r) => r.url.endsWith('/apps/appendbackuptask')), 'the full backup is still taken');
     assert.deepStrictEqual(
       allProfiles.filter((entry) => entry.archiveAttempts).map((entry) => entry.id),
       ['dragonwilds-world'],
