@@ -210,12 +210,17 @@ async function removeFile(hash) {
     });
     return result.data;
   } catch (e) {
+    const httpStatus = e.response?.status || null;
+    const message = getUploadFailureReason(e.response?.data, e.message || 'FluxDrive removal request failed');
+    // The account no longer has the file, which is what removing it was for.
+    // Anything else, a bare 404 from a proxy included, leaves the task listed.
+    if (httpStatus === 404 && /^file not found\.?$/i.test(message.trim())) {
+      log.warn(`FluxDrive has no file ${hash} to remove; treating it as removed`);
+      return { status: 'success', alreadyRemoved: true };
+    }
     log.error(e);
     return {
-      status: 'error',
-      success: false,
-      httpStatus: e.response?.status || null,
-      message: getUploadFailureReason(e.response?.data, e.message || 'FluxDrive removal request failed'),
+      status: 'error', success: false, httpStatus, message,
     };
   }
 }

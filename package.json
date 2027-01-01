@@ -31,6 +31,7 @@
     "test:admin-ui": "node scripts/test-admin-ui.js",
     "test:app-backup-retention": "node scripts/test-app-backup-retention.js",
     "test:quota-retention": "node scripts/test-quota-retention.js",
+    "test:shared-hash-removal": "node scripts/test-shared-hash-removal.js",
     "test:reconciliation-recovery": "node scripts/test-reconciliation-recovery.js",
     "test:secondary-node-rotation": "node scripts/test-secondary-node-rotation.js",
     "test:task-file-storage": "node scripts/test-task-file-storage.js",

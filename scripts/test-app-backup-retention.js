@@ -24,6 +24,7 @@ async function main() {
   }
   testHooks.setDatabaseForTests({
     execute: async (sql, params) => {
+      if (sql.includes('(uploaded = 1 AND hash = ?)')) return [];
       if (/FROM (automatic_backups|backup_activity_events)/.test(sql)) return [];
       assert.deepStrictEqual(params, ['owner-a', 'app-a']);
       assert(sql.includes('pending.owner = retained.owner'));
@@ -67,6 +68,7 @@ async function main() {
     const unrecorded = new Set();
     testHooks.setDatabaseForTests({
       execute: async (sql) => {
+        if (sql.includes('(uploaded = 1 AND hash = ?)')) return [];
         if (sql.includes('FROM automatic_backups')) return [{ status }];
         if (sql.includes('FROM backup_activity_events')) {
           return tasks.filter((task) => !unrecorded.has(task.taskId))
@@ -157,6 +159,7 @@ async function main() {
     });
     testHooks.setDatabaseForTests({
       execute: async (sql, params) => {
+        if (sql.includes('(uploaded = 1 AND hash = ?)')) return [];
         if (sql.includes('SUM(filesize)')) {
           return [{ totalUsed: stored.reduce((total, task) => total + task.filesize, 0) }];
         }
