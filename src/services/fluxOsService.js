@@ -1461,11 +1461,12 @@ async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, 
     if (wantsQuiet) await pause();
     ({ listed: listings, planned: plan } = await settle(wantsQuiet ? await listAll() : listed || await listAll()));
   };
+  const attempts = profile.archiveAttempts || PROFILE_ARCHIVE_ATTEMPTS;
   // The attempt, not a count of archives: an earlier one may have written none.
-  const keptChanging = () => ({ fits: false, changing: true, reason: `the files changed while archiving, on attempt ${PROFILE_ARCHIVE_ATTEMPTS} of ${PROFILE_ARCHIVE_ATTEMPTS}` });
+  const keptChanging = () => ({ fits: false, changing: true, reason: `the files changed while archiving, on attempt ${attempts} of ${attempts}` });
 
   for (let attempt = 1; ; attempt += 1) {
-    const last = attempt >= PROFILE_ARCHIVE_ATTEMPTS;
+    const last = attempt >= attempts;
     let before = null;
     if (deep) {
       before = await backupProfiles.collectDeepSnapshot(plan.sources, list);
@@ -1473,7 +1474,7 @@ async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, 
       const busy = before.complete && wantsQuiet && before.quietFor < PRIMARY_QUIET_MS;
       if (!before.complete || busy) {
         if (last) {
-          const reason = busy ? `files were written in the last ${PRIMARY_QUIET_MS / 1000}s, on attempt ${attempt} of ${PROFILE_ARCHIVE_ATTEMPTS}` : before.reason;
+          const reason = busy ? `files were written in the last ${PRIMARY_QUIET_MS / 1000}s, on attempt ${attempt} of ${attempts}` : before.reason;
           return { fits: false, changing: true, reason };
         }
         // Without a quiet wait there is still a moment to give a folder that
@@ -1523,7 +1524,10 @@ async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, 
     if (unchanged) break;
     if (last) return keptChanging();
     log.info(`Backup profile ${profile.id}: ${appname}/${component} changed while archiving; writing the archive again`);
-    await replan(after);
+    // A profile worth more attempts is worth letting the sync finish first.
+    const syncing = profile.archiveAttempts && !options.onPrimary;
+    if (syncing) await pause();
+    await replan(syncing ? null : after);
     if (!plan.fits) return plan;
   }
 
@@ -1565,8 +1569,6 @@ async function createBackupTaskOnNode(node, zelidAuth, appname, componentList, c
     }
 
     let profiled = false;
-    // Set when a profile asks for another attempt instead of the full backup.
-    let deferred = null;
     if (componentProfiles) {
       profiled = true;
       for (let i = 0; i < componentList.length && profiled; i += 1) {
@@ -1590,7 +1592,6 @@ async function createBackupTaskOnNode(node, zelidAuth, appname, componentList, c
             detail: `${profile.id} ${why}: ${outcome.reason}`,
           });
           profiled = false;
-          if (outcome.changing && profile.retryWhenChanging && options.deferFull) deferred = `${component}: ${outcome.reason}`;
         }
       }
       if (!profiled) {
@@ -1599,10 +1600,6 @@ async function createBackupTaskOnNode(node, zelidAuth, appname, componentList, c
         // are not uploaded: the backup is taken whole, or not at all.
         for (let i = 0; i < componentList.length; i += 1) {
           await removeVolumeObject(node, zelidAuth, appname, componentList[i], `backup/local/${profiledArchiveName(componentList[i])}`);
-        }
-        if (deferred) {
-          log.info(`Leaving the full backup of ${appname} for later: ${deferred}; trying the profiled archive again`);
-          throw new Error(`The files kept changing (${deferred}); the profiled backup is tried again before any full one`);
         }
         // A partial archive written under the full one's name by a middleware
         // older than profiledArchiveName may still sit there (the node reaps

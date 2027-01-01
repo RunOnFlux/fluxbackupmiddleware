@@ -489,7 +489,10 @@ async function main() {
       return { run, sources };
     };
     const shallowProfile = { ...profile, primarySafe: true };
-    const deepProfile = { ...profile, primarySafe: false, primaryDeep: true };
+    // With the default number of attempts; the profile's own is tested further on.
+    const deepProfile = {
+      ...profile, primarySafe: false, primaryDeep: true, archiveAttempts: undefined,
+    };
     const rewrite = () => { deepSave.modifiedAt = new Date(Date.parse(deepSave.modifiedAt) + 1000).toISOString(); };
 
     const shallow = await takeOnPrimary(shallowProfile, { meanwhile: rewrite });
@@ -614,36 +617,24 @@ async function main() {
       { waited: 0, written: 1, full: true },
       'any other failure is not retried',
     );
-    // A profile may leave the full backup for a later attempt when the files
-    // keep changing: this one fails, having asked for no full backup.
-    const quick = { ...deepProfile, retryWhenChanging: true };
-    const plain = { ...deepProfile, retryWhenChanging: false };
-    const takeDeferring = async (details, chosen, options) => {
+    // A profile may ask for more attempts before the full backup, each waited for.
+    const patient = { ...deepProfile, archiveAttempts: 3 };
+    const takePatient = async (details) => {
       calls.length = 0;
       routes = [treeRoute, anyCreateFolder, ...tarSays(details), freeSpace(20 * 1024 ** 3), removeRoute(), fullBackupRoute, ...listingRoutes];
       const taken = await clocked(async () => ({
-        run: await fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, [COMPONENT], { [COMPONENT]: chosen }, null, options),
+        run: await fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, [COMPONENT], { [COMPONENT]: patient }),
       }));
       return {
-        status: taken.run.status,
-        error: taken.run.error || '',
+        waited: taken.waits.filter((ms) => ms === 90 * 1000).length,
+        written: calls.filter((r) => r.url.endsWith('/apps/compressobject')).length,
         full: calls.some((r) => r.url.endsWith('/apps/appendbackuptask')),
-        partialRemoved: calls.some((r) => r.url.includes('/apps/removeobject/') && r.url.includes('flux-profile_')),
       };
     };
-    let deferring = await takeDeferring([CHANGED], quick, { deferFull: true });
-    assert.strictEqual(deferring.status, 'failed');
-    assert.match(deferring.error, /tried again before any full one/);
-    assert.strictEqual(deferring.full, false);
-    assert.strictEqual(deferring.partialRemoved, true);
-    deferring = await takeDeferring([CHANGED], quick, { deferFull: false });
-    assert.strictEqual(deferring.full, true, 'a later attempt takes the full backup');
-    deferring = await takeDeferring([CHANGED], plain, { deferFull: true });
-    assert.strictEqual(deferring.full, true, 'a profile that did not ask for it');
-    deferring = await takeDeferring(['File operation failed (exit 2): tar: No space left on device'], quick, { deferFull: true });
-    assert.strictEqual(deferring.full, true, 'only for files that change');
+    assert.deepStrictEqual(await takePatient([CHANGED, CHANGED, null]), { waited: 2, written: 3, full: false });
+    assert.deepStrictEqual(await takePatient([CHANGED]), { waited: 2, written: 3, full: true });
     assert.deepStrictEqual(
-      allProfiles.filter((entry) => entry.retryWhenChanging).map((entry) => entry.id),
+      allProfiles.filter((entry) => entry.archiveAttempts).map((entry) => entry.id),
       ['dragonwilds-world'],
     );
     // A listing that fails after the wait still ends in the full backup.
