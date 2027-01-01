@@ -61,7 +61,8 @@ async function adapter(config) {
 }
 
 const archive = (component, size = 100, create = 1000) => ({
-  name: `backup_${component}.tar.gz`, size, create,
+  // As FluxOS lists one: the size a number (`number` is true), the time a string.
+  name: `backup_${component}.tar.gz`, size, create: String(create),
 });
 const refusal = (summary) => `Refusing to back up an incomplete copy - ${summary}. Back up from a fully synced instance, or repeat with force to archive what is on disk anyway.\n`;
 // The answer of a node that started writing and lost the connection.
