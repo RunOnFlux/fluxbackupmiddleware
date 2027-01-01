@@ -874,6 +874,44 @@ async function getQuotaPruningCandidates(task) {
   `, [task.owner, task.appname, task.timestamp, TASK_MAX_FAILURES]);
 }
 
+/**
+ * Removes a task's file from FluxDrive and marks the task removed, unless
+ * another backup is the same file. FluxDrive names a file by its content, so a
+ * server nothing changed on gives the same hash run after run, and /rm takes
+ * only the hash: removing it for one backup would take it from all of them.
+ * The file goes with the last task that has it.
+ *
+ * An upload in progress has no hash on record yet, so one of the same size
+ * keeps the file too. Should it turn out different, the file stays stored,
+ * which is the safe way to be wrong.
+ *
+ * Removals of one hash take turns, or two of them would each see the other
+ * still listed and neither would remove the file.
+ *
+ * @returns {Promise<Object>} the FluxDrive answer, with `update` holding the
+ *   result of marking the task when the answer is not an error
+ */
+async function removeTaskFile(task) {
+  return runUserQuotaOperation(`file:${task.hash}`, async () => {
+    const others = await dbCli.execute(
+      `SELECT taskId FROM tasks
+       WHERE taskId <> ? AND removedFromFluxdrive = 0 AND (
+         (uploaded = 1 AND hash = ?)
+         OR (uploaded = 0 AND finishTime = 0 AND fails < ? AND filesize = ?))
+       LIMIT 1`,
+      [task.taskId, task.hash, TASK_MAX_FAILURES, task.filesize ?? null],
+    );
+    let result = { status: 'success' };
+    if (others.length > 0) {
+      log.info(`Keeping the file of task ${task.taskId}: task ${others[0].taskId} is or may be the same file`);
+    } else {
+      result = await fluxDrive.removeFileVerified(task.hash);
+    }
+    if (getFluxDriveRemovalError(result)) return result;
+    return { ...result, update: await dbCli.softRemoveTask(task.taskId) };
+  });
+}
+
 async function enforceAppBackupRetention(owner, appname) {
   return runUserQuotaOperation(owner, async () => {
     const limit = Number(config.maxUploadedBackupsPerApp);
@@ -922,11 +960,10 @@ async function enforceAppBackupRetention(owner, appname) {
       const batch = excess[i];
       for (let j = 0; j < batch.tasks.length; j += 1) {
         const oldTask = batch.tasks[j];
-        const result = await fluxDrive.removeFileVerified(oldTask.hash);
+        const result = await removeTaskFile(oldTask);
         const error = getFluxDriveRemovalError(result);
         if (error) throw new Error(`App retention removal failed for ${oldTask.taskId}: ${error}`);
-        const update = await dbCli.softRemoveTask(oldTask.taskId);
-        if (update?.affectedRows !== 1) {
+        if (result.update?.affectedRows !== 1) {
           throw new Error(`App retention could not record removal of ${oldTask.taskId}`);
         }
         log.info(`App retention removed task ${oldTask.taskId}: app=${appname}, limit=${limit}`);
@@ -1011,18 +1048,15 @@ async function ensureUserQuotaForDownloadedTask(task) {
 
       for (let taskIndex = 0; taskIndex < batch.tasks.length; taskIndex += 1) {
         const oldTask = batch.tasks[taskIndex];
-        const removeResult = await fluxDrive.removeFileVerified(oldTask.hash);
+        const removeResult = await removeTaskFile(oldTask);
         const removalError = getFluxDriveRemovalError(removeResult);
         if (removalError) {
           log.error(`Quota pruning failed for task ${oldTask.taskId}: ${removalError}`);
           if (failedRank === null) failedRank = batch.rank;
+        } else if (removeResult.update?.affectedRows === 1) {
+          log.info(`Quota pruning removed task ${oldTask.taskId} (${oldTask.filesize} bytes)`);
         } else {
-          const updateResult = await dbCli.softRemoveTask(oldTask.taskId);
-          if (updateResult?.affectedRows === 1) {
-            log.info(`Quota pruning removed task ${oldTask.taskId} (${oldTask.filesize} bytes)`);
-          } else {
-            log.error(`Quota pruning could not update removed task ${oldTask.taskId}`);
-          }
+          log.error(`Quota pruning could not update removed task ${oldTask.taskId}`);
         }
       }
 
@@ -1232,23 +1266,19 @@ async function checkExpiredApps() {
             await dbCli.updateTask(record);
           } else {
             log.info(`id: ${record.taskId}, appname: ${record.appname} has a new owner. removing file from FluxDrive`);
-            const removeResult = await fluxDrive.removeFileVerified(record.hash);
+            const removeResult = await removeTaskFile(record);
             const removalError = getFluxDriveRemovalError(removeResult);
             if (removalError) {
               log.error(`Failed to remove expired-app task ${record.taskId}: ${removalError}`);
-            } else {
-              await dbCli.softRemoveTask(record.taskId);
             }
           }
         }
         if (appSpecs && appSpecs === 'Application not found') {
           log.info(`id: ${record.taskId}, appname: ${record.appname}, hash: ${record.hash} removed from FluxDrive.`);
-          const removeResult = await fluxDrive.removeFileVerified(record.hash);
+          const removeResult = await removeTaskFile(record);
           const removalError = getFluxDriveRemovalError(removeResult);
           if (removalError) {
             log.error(`Failed to remove expired-app task ${record.taskId}: ${removalError}`);
-          } else {
-            await dbCli.softRemoveTask(record.taskId);
           }
         }
       }
@@ -1723,6 +1753,7 @@ async function registerBackupTask(req, res, taskObj = null) {
           owner, timestamp, filename, appname, component, filesize, host, extra, appExpireHeight, backup_type: backupType,
         };
         if (backupProfile) newTask.backup_profile = backupProfile;
+        if (taskObj?.verify_archive) newTask.verify_archive = 1;
         const result = await dbCli.addNewTask(newTask);
         admittedTaskId = result.insertId;
         if (!admittedTaskId) {
@@ -1929,15 +1960,13 @@ async function removeCheckpoint(req, res) {
       for (let i = 0; i < checkpoint.length; i += 1) {
         if (checkpoint[i].hash) {
           // eslint-disable-next-line no-await-in-loop
-          const removeResult = await fluxDrive.removeFileVerified(checkpoint[i].hash);
+          const removeResult = await removeTaskFile(checkpoint[i]);
           const removalError = getFluxDriveRemovalError(removeResult);
           if (removalError) {
             log.error(`Failed to remove checkpoint task ${checkpoint[i].taskId}: ${removalError}`);
             // eslint-disable-next-line no-continue
             continue;
           }
-          // eslint-disable-next-line no-await-in-loop
-          await dbCli.softRemoveTask(checkpoint[i].taskId);
           removedFiles.push({
             timestamp: checkpoint[i].timestamp, hash: checkpoint[i].hash, filename: checkpoint[i].filename, filesize: checkpoint[i].filesize,
           });
@@ -2083,7 +2112,7 @@ async function cleanupIncompleteAutomaticBackupTasks(taskIds) {
         continue;
       }
 
-      const removeResult = await fluxDrive.removeFileVerified(task.hash);
+      const removeResult = await removeTaskFile(task);
       const removalError = getFluxDriveRemovalError(removeResult);
       if (removalError) {
         log.error(`Failed to roll back incomplete automatic backup task ${taskId}: ${removalError}`);
@@ -2092,7 +2121,6 @@ async function cleanupIncompleteAutomaticBackupTasks(taskIds) {
         continue;
       }
 
-      await dbCli.softRemoveTask(taskId);
       removed += 1;
     } else if (!artifactCleanupFailed) {
       await dbCli.softRemoveTask(taskId);
@@ -2658,8 +2686,17 @@ async function getRestoreRules(req, res) {
   }
 }
 
+/**
+ * A component no backup ever held more than this of had no data in it. Measured
+ * with tar run as root: an empty folder makes about 105 bytes, about 130 with a
+ * marker folder, and a small named file about 150 (only a file of a byte or two
+ * can fall below). Empty subfolders can pass it too. Too low only fails a run as
+ * before; too high leaves out a component that was emptied.
+ */
+const EMPTY_ARCHIVE_MAX_BYTES = 136;
+
 /** Failures of the secondary node itself, which the primary may not share. */
-const PRIMARY_FALLBACK_STAGES = ['node_selection', 'node_auth', 'create_backup'];
+const PRIMARY_FALLBACK_STAGES = ['node_selection', 'node_auth', 'create_backup', 'backup_interrupted'];
 
 /**
  * Whether the last attempt goes to the primary: only for an app whose every
@@ -2690,6 +2727,8 @@ async function processAutomaticBackupInternal() {
   let retryCount = 0;
   let automaticBackup = null;
   let lastFailure = null;
+  // Set once a full backup was cut and not picked up: no further one this run.
+  let profiledOnly = false;
   const failureAttempts = [];
   const attemptedNodes = new Set();
   let automaticRunStartedAt = null;
@@ -2762,6 +2801,12 @@ async function processAutomaticBackupInternal() {
     log.info(`Processing automatic backup for app: ${appname} (marketplace=${Number(isMarketplace) === 1}, intervalHours=${scheduleHours})`);
 
     const componentProfiles = await resolveBackupProfiles(appname, componentList);
+    // Whether a kept backup of it held anything.
+    const hadData = async (component) => (await dbCli.execute(
+      `SELECT taskId FROM tasks WHERE appname = ? AND component = ?
+       AND uploaded = 1 AND removedFromFluxdrive = 0 AND filesize > ? LIMIT 1`,
+      [appname, component, EMPTY_ARCHIVE_MAX_BYTES],
+    )).length > 0;
 
     // Retry loop for node operations
     while (retryCount < maxRetries) {
@@ -2821,7 +2866,11 @@ async function processAutomaticBackupInternal() {
           undefined,
           undefined,
           componentProfiles,
-          { onPrimary },
+          {
+            onPrimary,
+            profiledOnly,
+            hadData,
+          },
         );
         attemptDiagnostics.push(...(backupResult?.diagnostics || []));
         if (!backupResult || backupResult.status === 'failed' || !backupResult.components) {
@@ -2854,6 +2903,7 @@ async function processAutomaticBackupInternal() {
               filename: componentData.backups.name,
               backup_type: 'automatic',
               backup_profile: componentData.profile || null,
+              verify_archive: componentData.verify ? 1 : 0,
             };
 
             try {
@@ -3058,6 +3108,14 @@ async function processAutomaticBackupInternal() {
         }
 
         log.error(`Attempt ${retryCount}/${maxRetries} failed for automatic backup ${appname}:`, lastFailure.reason);
+
+        // The node may still be working on the request that was cut. Asking for
+        // a full backup again stops the customer's server again, so only a
+        // profiled one, which stops nothing, is still tried.
+        if (lastFailure.stage === 'backup_interrupted') {
+          if (!componentProfiles) break;
+          profiledOnly = true;
+        }
 
         if (retryCount < maxRetries) {
           log.info('Waiting 20 seconds before retry...');

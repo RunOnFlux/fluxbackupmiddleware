@@ -589,6 +589,24 @@ class DBClient {
       log.info('backup_profile column already exists, moving on...');
     }
 
+    // Set on a task whose archive has to be proven whole before it is uploaded.
+    const verifyArchiveColumnCheck = await this.query(`
+      SELECT COLUMN_NAME
+      FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = '${this.InitDB}'
+      AND TABLE_NAME = 'tasks'
+      AND COLUMN_NAME = 'verify_archive'
+    `);
+
+    if (verifyArchiveColumnCheck.length === 0) {
+      log.info('Adding verify_archive column to tasks table...');
+      await this.query(`
+        ALTER TABLE tasks
+        ADD COLUMN verify_archive TINYINT DEFAULT '0' AFTER backup_profile
+      `);
+      log.info('verify_archive column added successfully');
+    }
+
     // The download URL embeds the volume path, which repeats the component and app
     // names; ARK's (`arksurvivalascendedarksurvivalascended`) pushes it past 256.
     const hostColumn = await this.query(`

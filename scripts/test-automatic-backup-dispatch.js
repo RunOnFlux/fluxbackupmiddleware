@@ -1,4 +1,6 @@
 const assert = require('assert');
+const axios = require('axios');
+const Vault = require('../src/services/Vault');
 
 const config = require('../config/default');
 const log = require('../src/lib/log');
@@ -43,7 +45,7 @@ function createDatabase({
 
 // An app with one running location has no secondary: the first two attempts fail
 // to select one, and the last goes to the primary when the profile allows it.
-async function testOneLocationGoesToThePrimary(appname, component, repotag, secondary = null) {
+async function testOneLocationGoesToThePrimary(appname, component, repotag, secondary = null, failureStage = undefined) {
   const originals = { ...fluxOS };
   const originalSetTimeout = global.setTimeout;
   const originalNotify = discordNotifier.notifyAutomaticBackupFailure;
@@ -72,8 +74,11 @@ async function testOneLocationGoesToThePrimary(appname, component, repotag, seco
     fluxOS.getPrimaryNodeAddress = async () => '10.0.0.1:16127';
     fluxOS.getAppOwnerDetailed = async () => ({ owner: 'owner', diagnostics: [] });
     fluxOS.createBackupTaskWithTeamCredentials = async (node, name, components, a, b, profiles, options) => {
-      attempts.push({ node, onPrimary: options.onPrimary });
-      return { status: 'failed', error: 'stop here', diagnostics: [] };
+      attempts.push({ node, onPrimary: options.onPrimary, profiledOnly: options.profiledOnly });
+      return {
+        // Nothing but a full backup can be cut.
+        status: 'failed', error: 'stop here', failureStage: options.profiledOnly ? 'create_backup' : failureStage, diagnostics: [],
+      };
     };
     await testHooks.processAutomaticBackupInternal();
     return attempts;
@@ -139,6 +144,63 @@ async function testRetentionFollowsTheSuccessRecord() {
   }
 }
 
+// The dispatcher, the credentials wrapper and the node calls together: the stage
+// a cut answer is given has to reach the retry loop.
+async function testCutAnswerAsksTheNodeOnce() {
+  const originals = { ...fluxOS };
+  const originalAdapter = axios.defaults.adapter;
+  const originalGetKey = Vault.getKey;
+  const originalSetTimeout = global.setTimeout;
+  const originalNotify = discordNotifier.notifyAutomaticBackupFailure;
+  const asked = [];
+  let token;
+  testHooks.setDatabaseForTests({
+    async execute(sql, params = []) {
+      if (sql.includes('FROM automatic_backups') && sql.includes('SELECT *')) {
+        return [{
+          id: 7, appname: 'wordpress1790000000000', components: ['wp'], status: 'done', last_backup_timestamp: 0, is_marketplace: 1,
+        }];
+      }
+      if (sql.includes('SET dispatch_token')) { [token] = params; return { affectedRows: 1 }; }
+      if (sql.includes('SELECT id')) return [{ id: 7, dispatch_token: token }];
+      return sql.trim().startsWith('SELECT') ? [] : { affectedRows: 1 };
+    },
+  });
+  try {
+    global.setTimeout = (callback) => originalSetTimeout(callback, 0);
+    discordNotifier.notifyAutomaticBackupFailure = async () => true;
+    Vault.getKey = async (key) => (/^(teamFluxID|teamPK)$/.test(key) ? 'test' : null);
+    axios.defaults.adapter = async (config_) => {
+      const reply = (data) => ({
+        data, status: 200, statusText: 'OK', headers: {}, config: config_, request: {},
+      });
+      if (config_.url.includes('/apps/appendbackuptask')) {
+        asked.push(config_.url);
+        const error = new axios.AxiosError('stream has been aborted', 'ERR_BAD_RESPONSE', config_, {});
+        error.response = { status: 200, config: config_ };
+        throw error;
+      }
+      if (config_.url.includes('getvolumedataofcomponent')) return reply({ status: 'success', data: { mount: '/mnt/wp' } });
+      return reply({ status: 'error', data: { message: 'No matching mount found' } });
+    };
+    fluxOS.isAppExpiredInGlobalSpecs = async () => false;
+    fluxOS.getSecondaryNodeSelection = async () => ({ node: '10.0.0.2:16127', diagnostics: [] });
+    fluxOS.getPrimaryNodeAddress = async () => '10.0.0.1:16127';
+    fluxOS.getAppOwnerDetailed = async () => ({ owner: 'owner', diagnostics: [] });
+    fluxOS.createBackupTaskWithTeamCredentials = (node, name, components, a, b, profiles, options) => originals
+      .createBackupTaskWithTeamCredentials(node, name, components, async () => ({ zelidAuth: 'auth', diagnostics: [] }), b, profiles, options);
+    await testHooks.processAutomaticBackupInternal();
+    assert.strictEqual(asked.length, 1, 'the node was asked for a full backup again');
+  } finally {
+    axios.defaults.adapter = originalAdapter;
+    Vault.getKey = originalGetKey;
+    global.setTimeout = originalSetTimeout;
+    discordNotifier.notifyAutomaticBackupFailure = originalNotify;
+    Object.assign(fluxOS, originals);
+    testHooks.setDatabaseForTests(null);
+  }
+}
+
 async function main() {
   log.error = () => {};
   log.warn = () => {};
@@ -156,6 +218,17 @@ async function main() {
   const zomboid = await testOneLocationGoesToThePrimary('projectzomboid1790000000000', 'projectzomboid', 'danixu86/project-zomboid-dedicated-server:latest');
   assert.deepStrictEqual(zomboid, [], 'a profile that is not safe there never reaches the primary');
 
+  // A cut backup that never appeared is not asked for again: that would stop the
+  // customer's server a second time. A profiled one stops nothing, and is tried.
+  const cut = await testOneLocationGoesToThePrimary('projectzomboid1790000000000', 'projectzomboid', 'danixu86/project-zomboid-dedicated-server:latest', '10.0.0.2:16127', 'backup_interrupted');
+  assert.deepStrictEqual(cut.map((attempt) => attempt.profiledOnly), [false, true, true]);
+  assert.deepStrictEqual(cut.map((attempt) => attempt.onPrimary), [false, false, false]);
+  const cutSafe = await testOneLocationGoesToThePrimary('dragonwilds1790000000000', 'dragonwildsdragonwilds', 'runonflux/dragonwilds-server-flux:latest', '10.0.0.2:16127', 'backup_interrupted');
+  assert.deepStrictEqual(cutSafe.map((attempt) => attempt.onPrimary), [false, false, true]);
+  const cutUnprofiled = await testOneLocationGoesToThePrimary('wordpress1790000000000', 'wp', 'wordpress:latest', '10.0.0.2:16127', 'backup_interrupted');
+  assert.strictEqual(cutUnprofiled.length, 1);
+
+  await testCutAnswerAsksTheNodeOnce();
   await testRetentionFollowsTheSuccessRecord();
 
   const now = Date.parse('2026-08-21T10:00:00.000Z');

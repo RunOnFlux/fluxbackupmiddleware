@@ -128,6 +128,14 @@ const SYNCTHING_TEMP = /^(\.syncthing\..*\.tmp|~syncthing~.*\.tmp)$/;
 const SYNC_CONFLICT = /\.sync-conflict-/;
 /** modifiedAt has whole seconds; a save writes all of its files within one. */
 const SAVE_TOLERANCE_MS = 5000;
+/**
+ * The name of a dated copy of a Valheim world. Only half a save so named is ever
+ * taken for left behind: Syncthing keeps the primary's file times, so an age
+ * alone does not tell a live world still arriving from an abandoned one.
+ */
+const VALHEIM_DATED_COPY = /_backup_\d{8}-\d{6}(\.db)?$/;
+/** How long such a half goes untouched before it counts as left behind. */
+const VALHEIM_LEFTOVER_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Whether every Valheim world in worlds_local is a committed save.
@@ -149,9 +157,13 @@ const SAVE_TOLERANCE_MS = 5000;
  * Sync-conflict copies (`_main.890.sync-conflict-....db2`) match none of the
  * names below and are moved out of the folder by the spec's start hook.
  */
-function valheimWorldsCommitted(listing) {
+function valheimWorldsCommitted(listing, now = Date.now()) {
   const unsettled = (reason) => ({ reason, unsettled: true });
   const time = (file) => Date.parse(file.modifiedAt);
+  // Half a save in a dated copy that nothing has written to for a day is not a
+  // sync in progress. It is archived as it is and is no world. A file with no
+  // time on it is never taken for one.
+  const stale = (file) => now - time(file) > VALHEIM_LEFTOVER_MS;
   let worlds = 0;
   for (let i = 0; i < listing.length; i += 1) {
     const item = listing[i];
@@ -168,8 +180,9 @@ function valheimWorldsCommitted(listing) {
         .filter(Boolean)
         .map((found) => Number(found[1]));
       if (generations.length === 0) {
-        // A folder with save files but no marker is a first save in progress.
-        if ([...byName.keys()].some((name) => name.startsWith('_main.'))) {
+        // A folder with save files but no marker is a first save in progress,
+        // unless nothing in it has been written for a day.
+        if ([...byName.keys()].some((name) => name.startsWith('_main.')) && !(VALHEIM_DATED_COPY.test(item.name) && files.every(stale))) {
           return unsettled(`${item.name} has save files but no _main.N.ok`);
         }
         // eslint-disable-next-line no-continue
@@ -187,10 +200,11 @@ function valheimWorldsCommitted(listing) {
       worlds += 1;
     } else if (item.isFile && /\.db$/i.test(item.name) && Number(item.size) > 0) {
       const header = item.name.replace(/\.db$/i, '.fwl');
-      if (!listing.some((file) => file.isFile && file.name === header && Number(file.size) > 0)) {
+      if (listing.some((file) => file.isFile && file.name === header && Number(file.size) > 0)) {
+        worlds += 1;
+      } else if (!VALHEIM_DATED_COPY.test(item.name) || !stale(item)) {
         return unsettled(`${item.name} has no ${header}`);
       }
-      worlds += 1;
     }
   }
   return worlds > 0 ? null : 'no world';

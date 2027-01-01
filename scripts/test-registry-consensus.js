@@ -111,9 +111,9 @@ async function main() {
     const updates = [];
     const softRemovals = [];
     backupService.testHooks.setDatabaseForTests({
-      execute: async () => [{
+      execute: async (sql) => (sql.includes('(uploaded = 1 AND hash = ?)') ? [] : [{
         taskId: 42, appname: 'victim', owner: victim.zelid, appExpireHeight: 1, hash: 'victim-backup',
-      }],
+      }]),
       updateTask: async (task) => { updates.push(task); },
       softRemoveTask: async (id) => { softRemovals.push(id); },
     });
