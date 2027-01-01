@@ -113,7 +113,7 @@
  *
  * `archiveAttempts` (a profile option, a number): how many times the archive is
  * written while its files keep changing before the full backup is taken (2
- * without it), on a standby with a wait before each further one. For a game
+ * without it). A standby waits before each one past the second. For a game
  * whose full backup is far larger than this archive and whose writes are over
  * in a moment.
  *

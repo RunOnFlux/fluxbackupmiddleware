@@ -1531,13 +1531,16 @@ async function createProfiledArchiveOnNode(node, zelidAuth, appname, component, 
     if (unchanged) break;
     if (last) return keptChanging();
     log.info(`Backup profile ${profile.id}: ${appname}/${component} changed while archiving; writing the archive again`);
-    // A profile worth more attempts is worth letting the sync finish first.
-    const syncing = profile.archiveAttempts && !options.onPrimary;
+    // The first rewrite is immediate, which is enough for a single write. Only
+    // an attempt the profile asks for beyond that lets the sync finish first.
+    const extra = attempt >= PROFILE_ARCHIVE_ATTEMPTS;
+    const syncing = extra && !options.onPrimary;
     if (syncing) await pause();
     try {
       await replan(syncing ? null : after);
     } catch (listingError) {
-      // The new listing after the wait failed: there is still the full backup.
+      // Before an extra attempt the full backup is still there to take.
+      if (!extra) throw listingError;
       return { fits: false, archiveFailed: true, reason: `the files changed while archiving; ${listingError.message}` };
     }
     if (!plan.fits) return plan;
