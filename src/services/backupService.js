@@ -2869,6 +2869,8 @@ async function processAutomaticBackupInternal() {
           {
             onPrimary,
             profiledOnly,
+            // Only while a later attempt can still take the full backup.
+            deferFull: retryCount === 0,
             hadData,
           },
         );

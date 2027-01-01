@@ -1565,6 +1565,8 @@ async function createBackupTaskOnNode(node, zelidAuth, appname, componentList, c
     }
 
     let profiled = false;
+    // Set when a profile asks for another attempt instead of the full backup.
+    let deferred = null;
     if (componentProfiles) {
       profiled = true;
       for (let i = 0; i < componentList.length && profiled; i += 1) {
@@ -1588,6 +1590,7 @@ async function createBackupTaskOnNode(node, zelidAuth, appname, componentList, c
             detail: `${profile.id} ${why}: ${outcome.reason}`,
           });
           profiled = false;
+          if (outcome.changing && profile.retryWhenChanging && options.deferFull) deferred = `${component}: ${outcome.reason}`;
         }
       }
       if (!profiled) {
@@ -1596,6 +1599,10 @@ async function createBackupTaskOnNode(node, zelidAuth, appname, componentList, c
         // are not uploaded: the backup is taken whole, or not at all.
         for (let i = 0; i < componentList.length; i += 1) {
           await removeVolumeObject(node, zelidAuth, appname, componentList[i], `backup/local/${profiledArchiveName(componentList[i])}`);
+        }
+        if (deferred) {
+          log.info(`Leaving the full backup of ${appname} for later: ${deferred}; trying the profiled archive again`);
+          throw new Error(`The files kept changing (${deferred}); the profiled backup is tried again before any full one`);
         }
         // A partial archive written under the full one's name by a middleware
         // older than profiledArchiveName may still sit there (the node reaps

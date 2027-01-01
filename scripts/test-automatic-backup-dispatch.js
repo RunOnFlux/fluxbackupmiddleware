@@ -74,7 +74,9 @@ async function testOneLocationGoesToThePrimary(appname, component, repotag, seco
     fluxOS.getPrimaryNodeAddress = async () => '10.0.0.1:16127';
     fluxOS.getAppOwnerDetailed = async () => ({ owner: 'owner', diagnostics: [] });
     fluxOS.createBackupTaskWithTeamCredentials = async (node, name, components, a, b, profiles, options) => {
-      attempts.push({ node, onPrimary: options.onPrimary, profiledOnly: options.profiledOnly });
+      attempts.push({
+        node, onPrimary: options.onPrimary, profiledOnly: options.profiledOnly, deferFull: options.deferFull,
+      });
       return {
         // Nothing but a full backup can be cut.
         status: 'failed', error: 'stop here', failureStage: options.profiledOnly ? 'create_backup' : failureStage, diagnostics: [],
@@ -215,6 +217,7 @@ async function main() {
   assert(ase[0].node.includes('10-0-0-1'), ase[0].node);
   const withSecondary = await testOneLocationGoesToThePrimary('arksurvivalevolved1790000000000', 'arksurvivalevolved', 'runonflux/ase-server-flux:latest', '10.0.0.2:16127');
   assert.deepStrictEqual(withSecondary.map((attempt) => attempt.onPrimary), [false, false, false], 'a secondary that fails keeps the last attempt');
+  assert.deepStrictEqual(withSecondary.map((attempt) => attempt.deferFull), [true, false, false], 'only the first attempt may put the full backup off');
   const zomboid = await testOneLocationGoesToThePrimary('projectzomboid1790000000000', 'projectzomboid', 'danixu86/project-zomboid-dedicated-server:latest');
   assert.deepStrictEqual(zomboid, [], 'a profile that is not safe there never reaches the primary');
 

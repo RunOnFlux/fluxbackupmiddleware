@@ -614,6 +614,38 @@ async function main() {
       { waited: 0, written: 1, full: true },
       'any other failure is not retried',
     );
+    // A profile may leave the full backup for a later attempt when the files
+    // keep changing: this one fails, having asked for no full backup.
+    const quick = { ...deepProfile, retryWhenChanging: true };
+    const plain = { ...deepProfile, retryWhenChanging: false };
+    const takeDeferring = async (details, chosen, options) => {
+      calls.length = 0;
+      routes = [treeRoute, anyCreateFolder, ...tarSays(details), freeSpace(20 * 1024 ** 3), removeRoute(), fullBackupRoute, ...listingRoutes];
+      const taken = await clocked(async () => ({
+        run: await fluxOS.createBackupTaskOnNode(NODE, 'auth', APP, [COMPONENT], { [COMPONENT]: chosen }, null, options),
+      }));
+      return {
+        status: taken.run.status,
+        error: taken.run.error || '',
+        full: calls.some((r) => r.url.endsWith('/apps/appendbackuptask')),
+        partialRemoved: calls.some((r) => r.url.includes('/apps/removeobject/') && r.url.includes('flux-profile_')),
+      };
+    };
+    let deferring = await takeDeferring([CHANGED], quick, { deferFull: true });
+    assert.strictEqual(deferring.status, 'failed');
+    assert.match(deferring.error, /tried again before any full one/);
+    assert.strictEqual(deferring.full, false);
+    assert.strictEqual(deferring.partialRemoved, true);
+    deferring = await takeDeferring([CHANGED], quick, { deferFull: false });
+    assert.strictEqual(deferring.full, true, 'a later attempt takes the full backup');
+    deferring = await takeDeferring([CHANGED], plain, { deferFull: true });
+    assert.strictEqual(deferring.full, true, 'a profile that did not ask for it');
+    deferring = await takeDeferring(['File operation failed (exit 2): tar: No space left on device'], quick, { deferFull: true });
+    assert.strictEqual(deferring.full, true, 'only for files that change');
+    assert.deepStrictEqual(
+      allProfiles.filter((entry) => entry.retryWhenChanging).map((entry) => entry.id),
+      ['dragonwilds-world'],
+    );
     // A listing that fails after the wait still ends in the full backup.
     let failed = false;
     const unlistable = {

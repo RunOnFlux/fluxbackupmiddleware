@@ -111,6 +111,12 @@
  * with this server's clock: a node 10 s or more off gets no wait, while the
  * before and after comparison does not depend on either clock.
  *
+ * `retryWhenChanging` (a profile option, true): when the files keep changing
+ * under the archive on the first attempt of an automatic backup, that attempt
+ * fails instead of taking the full backup, and the next one tries again. Only
+ * for a game whose full backup is far larger than this archive and whose
+ * writes are over in a moment.
+ *
  * `restoreClear` (a profile option, [{ folder, name }]): what a restore of
  * this profile's archive removes besides the entries it replaces, in each
  * folder matching `folder` (relative to appdata, `*` for one path segment)
@@ -749,6 +755,10 @@ module.exports = [
     match: { name: 'dragonwilds', repotag: 'dragonwilds', component: '^dragonwilds' },
     // The .sav files sit in the listed SaveGames folder.
     primarySafe: true,
+    // A save is written in a moment and the full backup is a few gigabytes: in
+    // the log of 2026-12-30 all 5 runs that took it for changing files had the
+    // profiled archive written on the next attempt.
+    retryWhenChanging: true,
     include: [
       // The world .sav files.
       { path: 'RSDragonwilds/Saved/SaveGames', required: true, mustContain: /\.sav$/i },
