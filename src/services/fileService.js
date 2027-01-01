@@ -10,6 +10,7 @@ const fluxOS = require('./fluxOsService');
 const idService = require('./idService');
 const nodeAuthentication = require('./utils/nodeAuthentication');
 const taskFileStorage = require('./utils/taskFileStorage');
+const { assertCompleteTarGz } = require('./utils/archiveCheck');
 
 const MEBIBYTE = 1024 * 1024;
 const GIBIBYTE = 1024 * 1024 * 1024;
@@ -395,6 +396,10 @@ async function downloadFileFromHost(task) {
       sizeError.responseBody = responseBody;
       throw sizeError;
     }
+
+    // Its creation was never confirmed: the listed size alone could be that of
+    // a file still being written, or of one a dead tar left.
+    if (Number(task.verify_archive) === 1) await assertCompleteTarGz(partialPath);
 
     fs.renameSync(partialPath, finalPath);
     log.info(`${filename} downloaded successfully for task ${task.taskId}.`);

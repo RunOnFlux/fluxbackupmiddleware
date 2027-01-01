@@ -310,7 +310,8 @@ async function main() {
       assert(result.error.includes(detail));
       assert(result.diagnostics.some((d) => d.outcome === 'failed' && d.httpStatus === 200
         && d.endpoint === creationUrl && d.detail.includes(detail)));
-      assert.deepStrictEqual(calls.map((r) => r.url), [creationUrl]);
+      // Looked for the archive already there, then asked, and nothing after.
+      assert.strictEqual(calls.findIndex((r) => r.url === creationUrl), calls.length - 1);
     }
 
     calls.length = 0;

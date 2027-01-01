@@ -1,5 +1,11 @@
 const assert = require('assert');
 const axios = require('axios');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const zlib = require('zlib');
+const { execFileSync } = require('child_process');
+const { assertCompleteTarGz } = require('../src/services/utils/archiveCheck');
 const log = require('../src/lib/log');
 const fluxOS = require('../src/services/fluxOsService');
 
@@ -49,6 +55,44 @@ const archive = (component, size = 100, create = 1000) => ({
   name: `backup_${component}.tar.gz`, size, create,
 });
 const refusal = (summary) => `Refusing to back up an incomplete copy - ${summary}. Back up from a fully synced instance, or repeat with force to archive what is on disk anyway.\n`;
+// The answer of a node that started writing and lost the connection.
+const cut = (config) => {
+  const error = new axios.AxiosError('stream has been aborted', 'ERR_BAD_RESPONSE', config, {});
+  error.response = { status: 200, config };
+  throw error;
+};
+
+/** Only a whole tar.gz passes: gzip alone accepts what a killed tar leaves. */
+async function completeness() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flux-archive-'));
+  try {
+    const source = path.join(root, 'source');
+    fs.mkdirSync(source);
+    // A long name takes an extra entry; zeros inside a file are not the end.
+    fs.writeFileSync(path.join(source, 'a'.repeat(150)), Buffer.alloc(300000, 7));
+    fs.writeFileSync(path.join(source, 'zeros'), Buffer.alloc(200000));
+    const target = path.join(root, 'out.tar.gz');
+    execFileSync('tar', ['-czf', target, '-C', source, '.']);
+    await assertCompleteTarGz(target);
+    const whole = fs.readFileSync(target);
+    const tar = zlib.gunzipSync(whole);
+    const rejected = [
+      whole.subarray(0, whole.length - 20),
+      zlib.gzipSync(tar.subarray(0, 150000)),
+      zlib.gzipSync(tar.subarray(0, 512)),
+      zlib.gzipSync(Buffer.alloc(0)),
+      Buffer.from('not an archive'),
+    ];
+    for (let i = 0; i < rejected.length; i += 1) {
+      fs.writeFileSync(target, rejected[i]);
+      // eslint-disable-next-line no-await-in-loop
+      await assert.rejects(assertCompleteTarGz(target), /not complete/, `case ${i}`);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 const nothing = (component) => `${component}: nothing in the sync index yet - cannot confirm this copy holds the data`;
 const asked = () => requests.filter((url) => url.endsWith('/apps/appendbackuptask')).length;
 
@@ -93,6 +137,50 @@ async function main() {
     result = await run(['web', 'ddns']);
     assert.strictEqual(result.status, 'failed');
     assert.strictEqual(asked(), 1);
+
+    // A cut answer: the archive is waited for, and marked to be proven whole.
+    let listings = 0;
+    creation = async (components, config) => { listings = 0; return cut(config); };
+    const growing = [null, 10, 20, 30, 30, 30];
+    archives = (component) => {
+      const size = growing[Math.min(listings, growing.length - 1)];
+      listings += 1;
+      return size ? [archive(component, size, 2000)] : [];
+    };
+    result = await run(['web']);
+    assert.deepStrictEqual(names(result), ['web'], result.error);
+    assert.strictEqual(result.components[0].verify, true);
+    assert.strictEqual(result.components[0].backups.size, 30);
+    assert.strictEqual(asked(), 1);
+
+    // An older run's archive, there before the request, is never taken for it.
+    archives = (component) => [archive(component)];
+    result = await run(['web']);
+    assert.strictEqual(result.status, 'failed');
+    assert.strictEqual(result.failureStage, 'backup_interrupted');
+    assert.strictEqual(asked(), 1);
+
+    // Every component has to have its new one.
+    creation = async (components, config) => cut(config);
+    let asking = false;
+    archives = (component) => (component === 'web' && asking ? [archive(component, 5, 3000)] : []);
+    creation = async (components, config) => { asking = true; return cut(config); };
+    result = await run(['web', 'db']);
+    assert.strictEqual(result.failureStage, 'backup_interrupted');
+
+    // An answer that never came is no sign the node took the request.
+    creation = async () => { throw new axios.AxiosError('connect ECONNREFUSED', 'ECONNREFUSED'); };
+    result = await run(['web']);
+    assert.strictEqual(result.status, 'failed');
+    assert.strictEqual(result.failureStage, undefined);
+
+    // A confirmed backup is not re-read.
+    creation = async () => 'Finalizing...\n';
+    archives = (component) => [archive(component)];
+    result = await run(['web']);
+    assert.strictEqual(result.components[0].verify, undefined);
+
+    await completeness();
   } finally {
     axios.defaults.adapter = originals.adapter;
     global.setTimeout = originals.timer;

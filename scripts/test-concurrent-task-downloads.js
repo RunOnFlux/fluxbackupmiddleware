@@ -115,6 +115,19 @@ async function main() {
     assert.strictEqual(fs.existsSync(firstPath), false);
     assert.strictEqual(fs.existsSync(secondPath), true);
 
+    // A picked up archive has to be whole: these bytes have the size and are not.
+    const unproven = {
+      taskId: 4529,
+      filename: 'backup_wp.tar.gz',
+      backup_type: 'automatic',
+      filesize: firstContent.length,
+      host: `http://127.0.0.1:${port}/first`,
+      verify_archive: 1,
+    };
+    await assert.rejects(fileService.downloadFileFromHost(unproven), /archive is not complete/);
+    assert.strictEqual(fs.existsSync(taskFileStorage.getTaskFilePath(unproven)), false);
+    assert.strictEqual(fs.existsSync(taskFileStorage.getTaskPartialFilePath(unproven)), false);
+
     const missingTask = {
       taskId: 4530,
       filename: 'backup_wp.tar.gz',

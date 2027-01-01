@@ -43,7 +43,7 @@ function createDatabase({
 
 // An app with one running location has no secondary: the first two attempts fail
 // to select one, and the last goes to the primary when the profile allows it.
-async function testOneLocationGoesToThePrimary(appname, component, repotag, secondary = null) {
+async function testOneLocationGoesToThePrimary(appname, component, repotag, secondary = null, failureStage = undefined) {
   const originals = { ...fluxOS };
   const originalSetTimeout = global.setTimeout;
   const originalNotify = discordNotifier.notifyAutomaticBackupFailure;
@@ -73,7 +73,9 @@ async function testOneLocationGoesToThePrimary(appname, component, repotag, seco
     fluxOS.getAppOwnerDetailed = async () => ({ owner: 'owner', diagnostics: [] });
     fluxOS.createBackupTaskWithTeamCredentials = async (node, name, components, a, b, profiles, options) => {
       attempts.push({ node, onPrimary: options.onPrimary });
-      return { status: 'failed', error: 'stop here', diagnostics: [] };
+      return {
+        status: 'failed', error: 'stop here', failureStage, diagnostics: [],
+      };
     };
     await testHooks.processAutomaticBackupInternal();
     return attempts;
@@ -155,6 +157,13 @@ async function main() {
   assert.deepStrictEqual(withSecondary.map((attempt) => attempt.onPrimary), [false, false, false], 'a secondary that fails keeps the last attempt');
   const zomboid = await testOneLocationGoesToThePrimary('projectzomboid1790000000000', 'projectzomboid', 'danixu86/project-zomboid-dedicated-server:latest');
   assert.deepStrictEqual(zomboid, [], 'a profile that is not safe there never reaches the primary');
+
+  // A cut backup that never appeared is not asked for again: that would stop the
+  // customer's server a second time. The primary's profiled copy stops nothing.
+  const cut = await testOneLocationGoesToThePrimary('projectzomboid1790000000000', 'projectzomboid', 'danixu86/project-zomboid-dedicated-server:latest', '10.0.0.2:16127', 'backup_interrupted');
+  assert.deepStrictEqual(cut.map((attempt) => attempt.onPrimary), [false]);
+  const cutSafe = await testOneLocationGoesToThePrimary('dragonwilds1790000000000', 'dragonwildsdragonwilds', 'runonflux/dragonwilds-server-flux:latest', '10.0.0.2:16127', 'backup_interrupted');
+  assert.deepStrictEqual(cutSafe.map((attempt) => attempt.onPrimary), [false, true]);
 
   await testRetentionFollowsTheSuccessRecord();
 

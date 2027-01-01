@@ -1753,6 +1753,7 @@ async function registerBackupTask(req, res, taskObj = null) {
           owner, timestamp, filename, appname, component, filesize, host, extra, appExpireHeight, backup_type: backupType,
         };
         if (backupProfile) newTask.backup_profile = backupProfile;
+        if (taskObj?.verify_archive) newTask.verify_archive = 1;
         const result = await dbCli.addNewTask(newTask);
         admittedTaskId = result.insertId;
         if (!admittedTaskId) {
@@ -2686,7 +2687,7 @@ async function getRestoreRules(req, res) {
 }
 
 /** Failures of the secondary node itself, which the primary may not share. */
-const PRIMARY_FALLBACK_STAGES = ['node_selection', 'node_auth', 'create_backup'];
+const PRIMARY_FALLBACK_STAGES = ['node_selection', 'node_auth', 'create_backup', 'backup_interrupted'];
 
 /**
  * Whether the last attempt goes to the primary: only for an app whose every
@@ -2881,6 +2882,7 @@ async function processAutomaticBackupInternal() {
               filename: componentData.backups.name,
               backup_type: 'automatic',
               backup_profile: componentData.profile || null,
+              verify_archive: componentData.verify ? 1 : 0,
             };
 
             try {
@@ -3085,6 +3087,14 @@ async function processAutomaticBackupInternal() {
         }
 
         log.error(`Attempt ${retryCount}/${maxRetries} failed for automatic backup ${appname}:`, lastFailure.reason);
+
+        // The node may still be working on the request that was cut. Asking
+        // another time stops the customer's server again, so only the profiled
+        // backup on the primary, which stops nothing, is still tried.
+        if (lastFailure.stage === 'backup_interrupted') {
+          if (onPrimary || !canRetryOnPrimary(componentProfiles, lastFailure, failureAttempts)) break;
+          retryCount = maxRetries - 1;
+        }
 
         if (retryCount < maxRetries) {
           log.info('Waiting 20 seconds before retry...');
