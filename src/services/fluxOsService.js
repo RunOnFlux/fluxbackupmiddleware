@@ -1597,12 +1597,16 @@ async function createBackupTaskOnNode(node, zelidAuth, appname, componentList, c
         // pick up. Never on the primary, which takes no full backup and where
         // that file is the owner's own. A node that cannot clear it fails this
         // attempt, which moves on to another node.
-        for (let i = 0; i < componentList.length && !onPrimary; i += 1) {
+        for (let i = 0; i < componentList.length && !onPrimary && !options.profiledOnly; i += 1) {
           await removeVolumeObject(node, zelidAuth, appname, componentList[i], `backup/local/${fullArchiveName(componentList[i])}`);
         }
         if (onPrimary) {
           const skipped = diagnostics.filter((diagnostic) => diagnostic.outcome === 'skipped').pop();
           throw new Error(`Backup profile could not be used on the primary (${skipped?.detail || 'no detail'}); the full backup would stop the server`);
+        }
+        if (options.profiledOnly) {
+          const skipped = diagnostics.filter((diagnostic) => diagnostic.outcome === 'skipped').pop();
+          throw new Error(`Backup profile could not be used (${skipped?.detail || 'no detail'}); the full backup was already cut once in this run`);
         }
       }
     }

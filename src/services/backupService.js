@@ -2721,6 +2721,8 @@ async function processAutomaticBackupInternal() {
   let retryCount = 0;
   let automaticBackup = null;
   let lastFailure = null;
+  // Set once a full backup was cut and not picked up: no further one this run.
+  let profiledOnly = false;
   const failureAttempts = [];
   const attemptedNodes = new Set();
   let automaticRunStartedAt = null;
@@ -2860,6 +2862,7 @@ async function processAutomaticBackupInternal() {
           componentProfiles,
           {
             onPrimary,
+            profiledOnly,
             hadData,
           },
         );
@@ -3100,12 +3103,12 @@ async function processAutomaticBackupInternal() {
 
         log.error(`Attempt ${retryCount}/${maxRetries} failed for automatic backup ${appname}:`, lastFailure.reason);
 
-        // The node may still be working on the request that was cut. Asking
-        // another time stops the customer's server again, so only the profiled
-        // backup on the primary, which stops nothing, is still tried.
+        // The node may still be working on the request that was cut. Asking for
+        // a full backup again stops the customer's server again, so only a
+        // profiled one, which stops nothing, is still tried.
         if (lastFailure.stage === 'backup_interrupted') {
-          if (onPrimary || !canRetryOnPrimary(componentProfiles, lastFailure, failureAttempts)) break;
-          retryCount = maxRetries - 1;
+          if (!componentProfiles) break;
+          profiledOnly = true;
         }
 
         if (retryCount < maxRetries) {

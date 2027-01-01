@@ -32,6 +32,9 @@ function reply(config, data, status = 200) {
   };
 }
 
+// A profile lists the volume of the node it archives on, which may be any.
+let profileListings = false;
+
 async function adapter(config) {
   const url = decodeURIComponent(config.url);
   requests.push(url);
@@ -41,7 +44,7 @@ async function adapter(config) {
   }
   let found = /\/apps\/getfolderinfo\/[^/]+\/([^/]+)\/(.+)$/.exec(url);
   if (found) {
-    assert(url.startsWith(PRIMARY), 'emptiness is read on the primary');
+    assert(url.startsWith(PRIMARY) || profileListings, 'emptiness is read on the primary');
     return reply(config, { status: 'success', data: volumes[found[1]]?.[found[2]] ?? [] });
   }
   found = /\/getvolumedataofcomponent\/[^/]+\/([^/]+)\//.exec(url);
@@ -197,6 +200,25 @@ async function main() {
     result = await run(['web', 'db']);
     assert.deepStrictEqual(names(result), ['web', 'db'], result.error);
     assert.strictEqual(result.components[1].backups.size, 40);
+
+    // After a cut, a profile that cannot be used must not fall back to it.
+    creation = async () => 'Finalizing...\n';
+    requests = [];
+    profileListings = true;
+    const profiledOnly = await fluxOS.createBackupTaskOnNode(
+      NODE,
+      'auth',
+      APP,
+      ['web'],
+      { web: { id: 'missing', include: ['appdata/save'], exclude: [] } },
+      null,
+      { profiledOnly: true },
+    );
+    assert.strictEqual(profiledOnly.status, 'failed');
+    assert.match(profiledOnly.error, /already cut once/);
+    assert.strictEqual(asked(), 0);
+    assert(!requests.some((url) => url.includes('backup_web.tar.gz')), "the cut backup's archive is left alone");
+    profileListings = false;
 
     // A listing that fails every other time neither loses the archive nor, once
     // before the request, the chance to pick it up.

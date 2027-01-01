@@ -72,9 +72,10 @@ async function testOneLocationGoesToThePrimary(appname, component, repotag, seco
     fluxOS.getPrimaryNodeAddress = async () => '10.0.0.1:16127';
     fluxOS.getAppOwnerDetailed = async () => ({ owner: 'owner', diagnostics: [] });
     fluxOS.createBackupTaskWithTeamCredentials = async (node, name, components, a, b, profiles, options) => {
-      attempts.push({ node, onPrimary: options.onPrimary });
+      attempts.push({ node, onPrimary: options.onPrimary, profiledOnly: options.profiledOnly });
       return {
-        status: 'failed', error: 'stop here', failureStage, diagnostics: [],
+        // Nothing but a full backup can be cut.
+        status: 'failed', error: 'stop here', failureStage: options.profiledOnly ? 'create_backup' : failureStage, diagnostics: [],
       };
     };
     await testHooks.processAutomaticBackupInternal();
@@ -159,11 +160,14 @@ async function main() {
   assert.deepStrictEqual(zomboid, [], 'a profile that is not safe there never reaches the primary');
 
   // A cut backup that never appeared is not asked for again: that would stop the
-  // customer's server a second time. The primary's profiled copy stops nothing.
+  // customer's server a second time. A profiled one stops nothing, and is tried.
   const cut = await testOneLocationGoesToThePrimary('projectzomboid1790000000000', 'projectzomboid', 'danixu86/project-zomboid-dedicated-server:latest', '10.0.0.2:16127', 'backup_interrupted');
-  assert.deepStrictEqual(cut.map((attempt) => attempt.onPrimary), [false]);
+  assert.deepStrictEqual(cut.map((attempt) => attempt.profiledOnly), [false, true, true]);
+  assert.deepStrictEqual(cut.map((attempt) => attempt.onPrimary), [false, false, false]);
   const cutSafe = await testOneLocationGoesToThePrimary('dragonwilds1790000000000', 'dragonwildsdragonwilds', 'runonflux/dragonwilds-server-flux:latest', '10.0.0.2:16127', 'backup_interrupted');
-  assert.deepStrictEqual(cutSafe.map((attempt) => attempt.onPrimary), [false, true]);
+  assert.deepStrictEqual(cutSafe.map((attempt) => attempt.onPrimary), [false, false, true]);
+  const cutUnprofiled = await testOneLocationGoesToThePrimary('wordpress1790000000000', 'wp', 'wordpress:latest', '10.0.0.2:16127', 'backup_interrupted');
+  assert.strictEqual(cutUnprofiled.length, 1);
 
   await testRetentionFollowsTheSuccessRecord();
 
