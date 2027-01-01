@@ -210,6 +210,14 @@ async function main() {
     result = await run(['web']);
     assert.deepStrictEqual(names(result), ['web'], result.error);
 
+    // An archive past what FluxDrive takes is not waited on to its end.
+    creation = async (components, config) => cut(config);
+    archives = (component) => (asked() ? [archive(component, 6 * (1024 ** 3), 6000)] : []);
+    result = await run(['web']);
+    assert.match(result.error, /over FluxDrive's 5120 MB limit/);
+    assert.strictEqual(result.failureStage, 'backup_interrupted');
+    assert.strictEqual(requests.filter((url) => url.includes('getlocalbackuplist')).length, 2);
+
     // The stage survives the credentials wrapper the dispatcher calls.
     creation = async (components, config) => cut(config);
     archives = () => [];

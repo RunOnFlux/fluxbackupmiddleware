@@ -7,6 +7,7 @@ const bitcoinMessage = require('./utils/bitcoinMessage');
 const nodeAuthentication = require('./utils/nodeAuthentication');
 const registryConsensus = require('./utils/registryConsensus');
 const log = require('../lib/log');
+const config = require('../../config/default');
 const Vault = require('./Vault');
 const enterpriseCrypto = require('./enterpriseCrypto');
 const enterpriseDiscoveryCache = require('./utils/enterpriseDiscoveryCache');
@@ -930,6 +931,7 @@ async function listFullArchives(node, zelidAuth, appname, componentList) {
  * @throws when no new archive settles in time
  */
 async function waitForCutBackup(node, zelidAuth, appname, componentList, before) {
+  const maxBytes = config.fluxDriveMaxFileSizeMb * 1024 * 1024;
   let previous = null;
   let stalled = 0;
   let settled = 0;
@@ -948,6 +950,12 @@ async function waitForCutBackup(node, zelidAuth, appname, componentList, before)
       if (failures >= CUT_BACKUP_STALL_POLLS) break;
     } else {
       failures = 0;
+      // One past what FluxDrive takes can never be stored: no use waiting.
+      if (now.some((file, i) => file && file.create !== before[i]?.create && Number(file.size) > maxBytes)) {
+        const over = new Error(`The node's answer was cut and the archive is over FluxDrive's ${config.fluxDriveMaxFileSizeMb} MB limit`);
+        over.failureStage = 'backup_interrupted';
+        throw over;
+      }
       // One that was there before the request is an older run's.
       const fresh = now.map((file, i) => (file && file.create !== before[i]?.create ? `${file.create}:${file.size}` : ''));
       const seen = fresh.join('|');
